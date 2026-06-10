@@ -53,5 +53,8 @@ next-env.d.ts
 .remember
 .claude
 
+# local notes / architecture scratch (not committed)
+/notes/
+
 # editor
 .vscode
