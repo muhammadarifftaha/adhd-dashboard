@@ -1,6 +1,6 @@
 # Local development services.
-# The production homelab stack (Next.js app + cloudflared tunnel) will be added
-# alongside this `db` service later. Variable values are read from `.env`.
+# Development only: the app runs on the host via `next dev`, and this stack
+# provides its backing services (`db`, `minio`). Variable values are read from `.env`.
 services:
   db:
     image: postgres:17-alpine
@@ -14,8 +14,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
     ports:
       # Bind to loopback only so the DB is reachable from the host (where
-      # `next dev` runs) but never from the LAN. The production homelab stack
-      # will drop this mapping entirely and reach the DB over the compose network.
+      # `next dev` runs) but never from the LAN.
       - "127.0.0.1:5432:5432"
     volumes:
       - db_data:/var/lib/postgresql/data
@@ -27,7 +26,7 @@ services:
 
   # S3-compatible object storage for files/images (avatars, attachments).
   # The app talks to it over the S3 API, so the same code targets AWS S3 / R2
-  # if this ever moves off the homelab.
+  # if this ever moves off local dev.
   minio:
     image: minio/minio
     container_name: adhd-dashboard-minio
@@ -39,8 +38,6 @@ services:
     ports:
       # Loopback only, mirroring `db`: reachable from the host (where `next dev`
       # runs) but never the LAN. 9000 = S3 API, 9001 = web console.
-      # The production homelab stack drops these mappings and reaches MinIO over
-      # the compose network at `http://minio:9000`.
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9001:9001"
     volumes:
