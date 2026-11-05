@@ -9,6 +9,7 @@ import {
   ResponsiveGridLayout,
   useContainerWidth,
   type Layout,
+  type ResizeHandleAxis,
   type ResponsiveLayouts,
 } from "react-grid-layout";
 import { Lock, LockOpen, RotateCcw } from "lucide-react";
@@ -27,6 +28,42 @@ import {
 const ROW_HEIGHT = 80;
 const MARGIN: readonly [number, number] = [16, 16];
 const SAVE_DEBOUNCE_MS = 800;
+
+// Custom resize grip: a quarter-circle arc hugging the card's rounded bottom-right
+// corner. The handle box is 20x20 at the item's bottom-right; the card uses
+// `rounded-xl` (= --radius * 1.4 = 14px), so the corner's arc is centred 14px in
+// from each edge, i.e. (6,6) in this box. The arc is concentric with it, inset 4px
+// (radius 10), so it follows the card's curve. Keep CORNER_RADIUS in step with
+// the card's radius in widget-card.tsx.
+const HANDLE_SIZE = 20;
+const CORNER_RADIUS = 14;
+const GRIP_INSET = 4;
+const GRIP_CENTER = HANDLE_SIZE - CORNER_RADIUS;
+const GRIP_RADIUS = CORNER_RADIUS - GRIP_INSET;
+const GRIP_PATH = `M${GRIP_CENTER + GRIP_RADIUS} ${GRIP_CENTER} A${GRIP_RADIUS} ${GRIP_RADIUS} 0 0 1 ${GRIP_CENTER} ${GRIP_CENTER + GRIP_RADIUS}`;
+
+// react-resizable requires the ref to land on the handle element, and adds the
+// drag listeners to it itself.
+function renderResizeHandle(axis: ResizeHandleAxis, ref: React.Ref<HTMLElement>) {
+  return (
+    <span
+      ref={ref as React.Ref<HTMLSpanElement>}
+      className={`react-resizable-handle react-resizable-handle-${axis}`}
+    >
+      <svg
+        viewBox={`0 0 ${HANDLE_SIZE} ${HANDLE_SIZE}`}
+        className="size-full"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2.5}
+        strokeLinecap="round"
+        aria-hidden="true"
+      >
+        <path d={GRIP_PATH} />
+      </svg>
+    </span>
+  );
+}
 
 export default function DashboardGrid({
   initialLayouts,
@@ -125,8 +162,14 @@ export default function DashboardGrid({
             rowHeight={ROW_HEIGHT}
             margin={MARGIN}
             containerPadding={[0, 0]}
-            dragConfig={{ enabled: !locked, handle: ".drag-handle" }}
-            resizeConfig={{ enabled: !locked, handles: ["se"] }}
+            // `bounded` keeps a dragged card inside the grid so it can't be pulled
+            // off-screen and make the page grow scrollbars.
+            dragConfig={{ enabled: !locked, bounded: true, handle: ".drag-handle" }}
+            resizeConfig={{
+              enabled: !locked,
+              handles: ["se"],
+              handleComponent: renderResizeHandle,
+            }}
             onLayoutChange={handleLayoutChange}
             onDragStop={markInteracted}
             onResizeStop={markInteracted}
