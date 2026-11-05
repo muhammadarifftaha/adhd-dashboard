@@ -2,6 +2,9 @@
 
 import { format, isSameMonth, isToday, parseISO } from "date-fns";
 
+import { useCalendarPreferences } from "@components/calendar/preferences-context";
+import { formatClockCompact, weekdayLabels } from "@lib/schema/calendar-preferences";
+
 import { cn } from "@lib/utils";
 import { colorValue, type CalendarEvent } from "@lib/schema/event";
 import {
@@ -10,8 +13,6 @@ import {
   layoutWeek,
   type EventSegment,
 } from "@lib/calendar/layout";
-
-const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 // Vertical budget within a week row.
 const DAYNUM_H = 26; // day-number strip at the top of each cell
@@ -34,11 +35,13 @@ export default function MonthGrid({
   onSelectEvent,
 }: Props) {
   const weeks = chunkWeeks(monthDays);
+  const { weekStartsOn } = useCalendarPreferences();
+  const weekdays = weekdayLabels(weekStartsOn);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="grid grid-cols-7 border-b text-center text-xs font-medium text-muted-foreground">
-        {WEEKDAYS.map((day) => (
+        {weekdays.map((day) => (
           <div key={day} className="py-1.5">
             {day}
           </div>
@@ -105,6 +108,7 @@ export default function MonthGrid({
 
 function EventBar({ seg, onClick }: { seg: EventSegment; onClick: () => void }) {
   const { event } = seg;
+  const { timeFormat } = useCalendarPreferences();
   const color = colorValue(event.color);
   const isBar =
     event.allDay ||
@@ -137,7 +141,7 @@ function EventBar({ seg, onClick }: { seg: EventSegment; onClick: () => void }) 
       )}
       {!isBar && !event.allDay && (
         <span className="shrink-0 tabular-nums text-muted-foreground">
-          {format(parseISO(event.start), "h:mma").toLowerCase()}
+          {formatClockCompact(parseISO(event.start), timeFormat)}
         </span>
       )}
       <span className="truncate">{event.summary}</span>

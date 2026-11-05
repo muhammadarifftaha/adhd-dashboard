@@ -114,20 +114,23 @@ model Verification {
 }
 
 model UserSettings {
-  id              String   @id
-  user            User     @relation(fields: [id], references: [id], onDelete: Cascade)
-  theme           String   @default("system")
-  timezone        String   @default("UTC")
+  id                  String   @id
+  user                User     @relation(fields: [id], references: [id], onDelete: Cascade)
+  theme               String   @default("system")
+  timezone            String   @default("UTC")
   // Per-breakpoint react-grid-layout arrangement of the dashboard widgets,
   // shaped as { [breakpoint]: LayoutItem[] }. Validated on write (see
   // lib/schema/dashboard.ts); null until the user first rearranges a card.
-  dashboardLayout Json?
+  dashboardLayout     Json?
   // Custom names for the task priority/urgency levels, { priority: string[], urgency:
   // string[] }. Validated on write (see lib/schema/task.ts); null = the defaults.
-  taskLabels      Json?
+  taskLabels          Json?
+  // Calendar and Today view options: { weekStartsOn, timeFormat, defaultEventMinutes,
+  // snapMinutes }. Validated on write (see lib/schema/calendar-preferences.ts); null = the defaults.
+  calendarPreferences Json?
   // add more typed preference columns here as you need them
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
   @@map("user_settings")
 }

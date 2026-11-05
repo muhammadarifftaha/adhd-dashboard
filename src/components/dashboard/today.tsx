@@ -16,6 +16,8 @@ import { Button } from "@components/ui/button";
 import { cn } from "@lib/utils";
 import { colorValue, type CalendarEvent } from "@lib/schema/event";
 import { listEvents } from "@components/calendar/actions";
+import { useCalendarPreferences } from "@components/calendar/preferences-context";
+import { formatClock, formatHourLabel, type TimeFormat } from "@lib/schema/calendar-preferences";
 import EventDialog, {
   type EventDialogState,
 } from "@components/calendar/event-dialog";
@@ -34,23 +36,11 @@ import {
 // 0–23, used both for the zebra-striped hour rows and the left-gutter labels.
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 
-// 0–143: the 10-minute slots across the day (matching the click snap). Drawn as
-// a finer sub-grid — lighter :10/:20/:30/:40/:50 lines plus a second alternating
-// tint — layered over the hourly zebra.
-const TEN_MIN_SLOTS = Array.from({ length: 144 }, (_, i) => i);
-
-// "9 AM", "12 PM", "11 PM" — the gutter label for an hour-of-day.
-function hourLabel(hour: number): string {
-  // Any date works; we only format the hour. Build it off a stable midnight so
-  // there's no DST surprise in the label itself.
-  return format(new Date(2000, 0, 1, hour), "h a");
-}
-
-// Compact start–end range for an event block, e.g. "9:00 AM – 10:30 AM". The
-// start keeps its own meridiem so cross-boundary ranges (e.g. "11:00 PM – 12:30
-// AM") aren't misread.
-function blockTimeLabel(event: CalendarEvent): string {
-  return `${format(parseISO(event.start), "h:mm a")} – ${format(parseISO(event.end), "h:mm a")}`;
+// Compact start–end range for an event block, e.g. "9:00 AM – 10:30 AM" (or
+// "09:00 – 10:30" on a 24-hour clock). In 12-hour form the start keeps its own
+// meridiem so cross-boundary ranges (e.g. "11:00 PM – 12:30 AM") aren't misread.
+function blockTimeLabel(event: CalendarEvent, timeFormat: TimeFormat): string {
+  return `${formatClock(parseISO(event.start), timeFormat)} – ${formatClock(parseISO(event.end), timeFormat)}`;
 }
 
 // Minute-of-day (0–1439) from a Date, in the browser's local zone.
@@ -59,6 +49,15 @@ function minuteOfDay(date: Date): number {
 }
 
 export default function TodayWidget() {
+  // The clock format and the snap step are the user's choices (see Preferences).
+  const { timeFormat, snapMinutes } = useCalendarPreferences();
+  // The sub-grid has one slot per snap step across the day (matching where a click
+  // lands): 144 at 10 minutes, 288 at 5, 48 at 30.
+  const snapSlots = useMemo(
+    () => Array.from({ length: (24 * 60) / snapMinutes }, (_, i) => i),
+    [snapMinutes],
+  );
+
   // `today` is the real current day (anchors the "Today" button and the
   // now-line); `day` is the day currently on screen, navigable via prev/next.
   const today = useMemo(() => startOfDay(new Date()), []);
@@ -145,10 +144,10 @@ export default function TodayWidget() {
       // getBoundingClientRect is viewport-relative, so subtracting it from the
       // (also viewport-relative) clientY already accounts for scroll.
       const rect = grid.getBoundingClientRect();
-      const start = dateAtMinute(day, snapY(e.clientY - rect.top));
+      const start = dateAtMinute(day, snapY(e.clientY - rect.top, snapMinutes));
       setDialog({ mode: "create", date: day, start });
     },
-    [day],
+    [day, snapMinutes],
   );
 
   const handleGridKeyDown = useCallback(
@@ -158,12 +157,12 @@ export default function TodayWidget() {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         const start = viewingToday
-          ? dateAtMinute(day, snapMinute(nowMinute))
+          ? dateAtMinute(day, snapMinute(nowMinute, snapMinutes))
           : day;
         setDialog({ mode: "create", date: day, start });
       }
     },
-    [day, nowMinute, viewingToday],
+    [day, nowMinute, viewingToday, snapMinutes],
   );
 
   // The "Add" button: seed the current time when viewing today, else leave the
@@ -172,9 +171,9 @@ export default function TodayWidget() {
     setDialog({
       mode: "create",
       date: day,
-      start: viewingToday ? dateAtMinute(day, snapMinute(nowMinute)) : undefined,
+      start: viewingToday ? dateAtMinute(day, snapMinute(nowMinute, snapMinutes)) : undefined,
     });
-  }, [day, nowMinute, viewingToday]);
+  }, [day, nowMinute, viewingToday, snapMinutes]);
 
   return (
     <div className="flex h-full flex-col">
@@ -245,7 +244,7 @@ export default function TodayWidget() {
                 className="absolute right-1 -translate-y-1/2 pr-1 text-[10px] leading-none text-muted-foreground tabular-nums"
                 style={{ top: minutesToY(hour * 60) }}
               >
-                {hour === 0 ? "" : hourLabel(hour)}
+                {hour === 0 ? "" : formatHourLabel(hour, timeFormat)}
               </div>
             ))}
           </div>
@@ -267,21 +266,21 @@ export default function TodayWidget() {
               />
             ))}
 
-            {/* Layer 2 — 10-minute sub-grid: a subtle second tint on alternating
-                slots (an hour holds 6 ten-minute slots — even — so i % 2 gives a
-                steady stripe) layered on top of the hourly zebra, plus a faint
-                divider on every non-hour slot. The 10-min cadence matches where a
+            {/* Layer 2 — snap sub-grid: a subtle second tint on alternating slots
+                (an hour holds 60 / snap slots, always even for 5/10/15/30, so i % 2
+                gives a steady stripe) layered on top of the hourly zebra, plus a
+                faint divider on every non-hour slot. The cadence matches where a
                 grid click snaps. */}
-            {TEN_MIN_SLOTS.map((i) => (
+            {snapSlots.map((i) => (
               <div
                 key={i}
                 aria-hidden
                 className={cn(
                   "absolute inset-x-0",
                   i % 2 === 1 && "bg-foreground/3",
-                  i % 6 !== 0 && "border-t border-border/25",
+                  i % (60 / snapMinutes) !== 0 && "border-t border-border/25",
                 )}
-                style={{ top: minutesToY(i * 10), height: minutesToY(10) }}
+                style={{ top: minutesToY(i * snapMinutes), height: minutesToY(snapMinutes) }}
               />
             ))}
 
@@ -308,7 +307,7 @@ export default function TodayWidget() {
                   key={p.event.id}
                   type="button"
                   onClick={() => setDialog({ mode: "view", event: p.event })}
-                  title={`${p.event.summary} · ${blockTimeLabel(p.event)}`}
+                  title={`${p.event.summary} · ${blockTimeLabel(p.event, timeFormat)}`}
                   style={{
                     top: block.topPx,
                     height: block.heightPx,
@@ -324,7 +323,7 @@ export default function TodayWidget() {
                   </span>
                   {block.heightPx >= 28 && (
                     <span className="truncate text-[10px] leading-tight opacity-90 tabular-nums">
-                      {blockTimeLabel(p.event)}
+                      {blockTimeLabel(p.event, timeFormat)}
                     </span>
                   )}
                 </button>

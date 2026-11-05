@@ -32,6 +32,8 @@ import {
 } from "@lib/schema/event";
 import { eventLastDay } from "@lib/calendar/layout";
 import { createEvent, deleteEvent, updateEvent } from "@components/calendar/actions";
+import { useCalendarPreferences } from "@components/calendar/preferences-context";
+import { formatClock, type TimeFormat } from "@lib/schema/calendar-preferences";
 
 // Drives the dialog from the calendar: a clicked day opens "create", a clicked
 // event opens "view" (which can switch to editing in place). Create mode can
@@ -42,8 +44,6 @@ export type EventDialogState =
   | { mode: "create"; date: Date; start?: Date; end?: Date }
   | { mode: "view"; event: CalendarEvent };
 
-// Default length applied to a create-mode preset `start` when no `end` is given.
-const DEFAULT_DURATION_MIN = 60;
 
 type Props = {
   state: EventDialogState;
@@ -111,7 +111,8 @@ const formSchema = z
     }
   });
 
-function toFormValues(state: EventDialogState): FormValues {
+// `defaultMinutes` is the user's default event length (a preference).
+function toFormValues(state: EventDialogState, defaultMinutes: number): FormValues {
   const blank: FormValues = {
     summary: "",
     allDay: false,
@@ -125,15 +126,24 @@ function toFormValues(state: EventDialogState): FormValues {
   };
 
   if (state.mode === "create") {
-    // No preset time: seed the date only and keep the blank 09:00–10:00 default.
+    // No preset time: seed the date only, starting at 09:00 and lasting the
+    // default length.
     if (!state.start) {
       const day = format(state.date, "yyyy-MM-dd");
-      return { ...blank, startDate: day, endDate: day };
+      const nine = new Date(state.date);
+      nine.setHours(9, 0, 0, 0);
+      const end = addMinutes(nine, defaultMinutes);
+      return {
+        ...blank,
+        startDate: day,
+        endDate: format(end, "yyyy-MM-dd"),
+        endTime: format(end, "HH:mm"),
+      };
     }
-    // Preset time (e.g. a clicked grid position rounded to the nearest 10 min):
-    // seed start from it and end from `end` ?? start + DEFAULT_DURATION_MIN.
+    // Preset time (e.g. a clicked grid position rounded to the snap step): seed
+    // start from it and end from `end` ?? start + the default length.
     const start = state.start;
-    const end = state.end ?? addMinutes(start, DEFAULT_DURATION_MIN);
+    const end = state.end ?? addMinutes(start, defaultMinutes);
     return {
       ...blank,
       startDate: format(start, "yyyy-MM-dd"),
@@ -163,7 +173,7 @@ function toFormValues(state: EventDialogState): FormValues {
 
 /* ── view-mode formatting ─────────────────────────────────────────────── */
 
-function formatWhen(event: CalendarEvent): string {
+function formatWhen(event: CalendarEvent, timeFormat: TimeFormat): string {
   const start = parseISO(event.start);
   if (event.allDay) {
     const last = eventLastDay(event);
@@ -174,8 +184,8 @@ function formatWhen(event: CalendarEvent): string {
   const end = parseISO(event.end);
   const sameDay = format(start, "yyyy-MM-dd") === format(end, "yyyy-MM-dd");
   return sameDay
-    ? `${format(start, "EEE, MMM d · h:mm a")} – ${format(end, "h:mm a")}`
-    : `${format(start, "MMM d, h:mm a")} – ${format(end, "MMM d, h:mm a")}`;
+    ? `${format(start, "EEE, MMM d")} · ${formatClock(start, timeFormat)} – ${formatClock(end, timeFormat)}`
+    : `${format(start, "MMM d")}, ${formatClock(start, timeFormat)} – ${format(end, "MMM d")}, ${formatClock(end, timeFormat)}`;
 }
 
 /* ── component ────────────────────────────────────────────────────────── */
@@ -183,6 +193,7 @@ function formatWhen(event: CalendarEvent): string {
 export default function EventDialog({ state, onClose, onSaved, onDeleted }: Props) {
   const open = state.mode !== "closed";
   const existing = state.mode === "view" ? state.event : null;
+  const { defaultEventMinutes, timeFormat } = useCalendarPreferences();
 
   const [editing, setEditing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -195,7 +206,7 @@ export default function EventDialog({ state, onClose, onSaved, onDeleted }: Prop
     formState: { isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(formSchema),
-    defaultValues: toFormValues(state),
+    defaultValues: toFormValues(state, defaultEventMinutes),
   });
 
   // Reset the transient UI (edit toggle, delete confirmation) whenever the dialog
@@ -212,8 +223,8 @@ export default function EventDialog({ state, onClose, onSaved, onDeleted }: Prop
   // Re-seed the form fields when the target changes. `reset` updates React Hook
   // Form's own store (an external system) — that's what effects are for.
   useEffect(() => {
-    reset(toFormValues(state));
-  }, [state, reset]);
+    reset(toFormValues(state, defaultEventMinutes));
+  }, [state, defaultEventMinutes, reset]);
 
   const showForm = state.mode === "create" || editing;
 
@@ -446,7 +457,7 @@ export default function EventDialog({ state, onClose, onSaved, onDeleted }: Prop
               </DialogTitle>
               <DialogDescription className="flex items-center gap-1.5">
                 <Clock className="size-3.5" />
-                {formatWhen(existing)}
+                {formatWhen(existing, timeFormat)}
               </DialogDescription>
             </DialogHeader>
 

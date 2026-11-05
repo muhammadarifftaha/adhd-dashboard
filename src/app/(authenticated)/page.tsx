@@ -2,7 +2,9 @@ import { headers } from "next/headers";
 
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { CalendarPreferencesProvider } from "@components/calendar/preferences-context";
 import DashboardGrid from "@components/dashboard/dashboard-grid";
+import { normalizeCalendarPreferences } from "@lib/schema/calendar-preferences";
 import {
   DEFAULT_LAYOUTS,
   normalizeDashboardLayouts,
@@ -15,7 +17,7 @@ export default async function Dashboard() {
   const settings = session
     ? await prisma.userSettings.findUnique({
         where: { id: session.user.id },
-        select: { dashboardLayout: true },
+        select: { dashboardLayout: true, calendarPreferences: true },
       })
     : null;
 
@@ -26,7 +28,9 @@ export default async function Dashboard() {
 
   return (
     <main className="w-full flex-auto p-4">
-      <DashboardGrid initialLayouts={initialLayouts} />
+      <CalendarPreferencesProvider value={normalizeCalendarPreferences(settings?.calendarPreferences)}>
+        <DashboardGrid initialLayouts={initialLayouts} />
+      </CalendarPreferencesProvider>
     </main>
   );
 }

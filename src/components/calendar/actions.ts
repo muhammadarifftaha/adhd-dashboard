@@ -5,7 +5,12 @@ import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
-import type { Event } from "@/generated/prisma/client";
+import type { Event, Prisma } from "@/generated/prisma/client";
+import {
+  calendarPreferencesUpdateSchema,
+  normalizeCalendarPreferences,
+  type CalendarPreferences,
+} from "@/lib/schema/calendar-preferences";
 import {
   eventInputSchema,
   type CalendarEvent,
@@ -162,4 +167,56 @@ export async function deleteEvent(
   }
 
   return undefined;
+}
+
+/**
+ * Change some of the signed-in user's calendar and Today options; anything not
+ * mentioned keeps its value. Returns the full, resulting preferences.
+ */
+export async function saveCalendarPreferences(
+  input: unknown,
+): Promise<{ preferences: CalendarPreferences } | { error: string }> {
+  const log = logger.child({ function: "saveCalendarPreferences", module: "calendar" });
+
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session) return { error: "You must be signed in to change your preferences." };
+
+  // Public Server Action: only known options, only their allowed values.
+  const parsed = calendarPreferencesUpdateSchema.safeParse(input);
+  if (!parsed.success) return { error: "That isn't a valid option." };
+
+  const userId = session.user.id;
+  try {
+    const preferences = await prisma.$transaction(async (tx) => {
+      // Read-merge-write, serialized per user so two quick changes can't overwrite each other.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
+      const current = await tx.userSettings.findUnique({
+        where: { id: userId },
+        select: { calendarPreferences: true },
+      });
+      const merged = { ...normalizeCalendarPreferences(current?.calendarPreferences), ...parsed.data };
+      await tx.userSettings.upsert({
+        where: { id: userId },
+        update: { calendarPreferences: merged as Prisma.InputJsonValue },
+        create: { id: userId, calendarPreferences: merged as Prisma.InputJsonValue },
+      });
+      return merged as CalendarPreferences;
+    });
+    return { preferences };
+  } catch (error) {
+    log.error({ error, userId }, "Failed to save calendar preferences");
+    return { error: "Could not save your preferences. Please try again." };
+  }
+}
+
+/** The signed-in user's calendar and Today options (the defaults if none are saved). */
+export async function getCalendarPreferences(): Promise<CalendarPreferences> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session) return normalizeCalendarPreferences(null);
+
+  const settings = await prisma.userSettings.findUnique({
+    where: { id: session.user.id },
+    select: { calendarPreferences: true },
+  });
+  return normalizeCalendarPreferences(settings?.calendarPreferences);
 }

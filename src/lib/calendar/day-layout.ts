@@ -48,18 +48,19 @@ export function yToMinutes(y: number): number {
 }
 
 /**
- * Round a minute-of-day to the nearest `SNAP_MINUTES`, clamped to a valid
- * start time of `[0, 1439]` (the last minute a same-day event can begin). Used
- * to turn a raw grid click into a tidy preset start time for the add dialog.
+ * Round a minute-of-day to the nearest `step` minutes (default `SNAP_MINUTES`),
+ * clamped to a valid start time of `[0, 1439]` (the last minute a same-day event
+ * can begin). Used to turn a raw grid click into a tidy preset start time for the
+ * add dialog. The step is the user's snap preference.
  */
-export function snapMinute(minuteOfDay: number): number {
-  const snapped = Math.round(minuteOfDay / SNAP_MINUTES) * SNAP_MINUTES;
+export function snapMinute(minuteOfDay: number, step: number = SNAP_MINUTES): number {
+  const snapped = Math.round(minuteOfDay / step) * step;
   return Math.min(MINUTES_PER_DAY - 1, Math.max(0, snapped));
 }
 
 /** Convenience: snap a click's vertical px offset straight to a start minute. */
-export function snapY(y: number): number {
-  return snapMinute(yToMinutes(y));
+export function snapY(y: number, step: number = SNAP_MINUTES): number {
+  return snapMinute(yToMinutes(y), step);
 }
 
 /**

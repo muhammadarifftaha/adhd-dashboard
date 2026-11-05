@@ -20,12 +20,12 @@ import EventDialog, {
   type EventDialogState,
 } from "@components/calendar/event-dialog";
 import { listEvents } from "@components/calendar/actions";
+import { useCalendarPreferences } from "@components/calendar/preferences-context";
 import type { CalendarEvent } from "@lib/schema/event";
 
-// Monday-first, to match the work-week framing of the dashboard.
-const WEEK_OPTS = { weekStartsOn: 1 } as const;
-
 export default function Calendar() {
+  // The first day of the week is the user's choice (Monday unless they changed it).
+  const { weekStartsOn } = useCalendarPreferences();
   const [month, setMonth] = useState(() => startOfMonth(new Date()));
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [dialog, setDialog] = useState<EventDialogState>({ mode: "closed" });
@@ -34,10 +34,10 @@ export default function Calendar() {
   const monthDays = useMemo(
     () =>
       eachDayOfInterval({
-        start: startOfWeek(startOfMonth(month), WEEK_OPTS),
-        end: endOfWeek(endOfMonth(month), WEEK_OPTS),
+        start: startOfWeek(startOfMonth(month), { weekStartsOn }),
+        end: endOfWeek(endOfMonth(month), { weekStartsOn }),
       }),
-    [month],
+    [month, weekStartsOn],
   );
 
   // Reload events for the visible range on navigation. The request counter drops
