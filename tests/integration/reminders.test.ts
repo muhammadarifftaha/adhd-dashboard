@@ -121,6 +121,31 @@ describe("reminder actions", () => {
     });
   });
 
+  describe("createReminder concurrency", () => {
+    it("cannot be pushed past the pending cap by parallel requests", async () => {
+      const user = await signInAs("ivy");
+      await prisma.reminder.createMany({
+        data: Array.from({ length: MAX_PENDING_REMINDERS - 1 }, (_, i) => ({
+          userId: user.id,
+          title: `r${i}`,
+          remindAt: new Date(Date.now() + HOUR),
+        })),
+      });
+
+      // One slot left, forty simultaneous attempts to take it.
+      const results = await Promise.all(
+        Array.from({ length: 40 }, (_, i) =>
+          createReminder({ title: `race ${i}`, remindAt: inFuture() }),
+        ),
+      );
+
+      expect(results.filter((r) => "reminder" in r)).toHaveLength(1);
+      expect(
+        await prisma.reminder.count({ where: { userId: user.id, status: "PENDING" } }),
+      ).toBe(MAX_PENDING_REMINDERS);
+    });
+  });
+
   describe("listReminders", () => {
     it("returns only the caller's reminders, pending soonest-first then history", async () => {
       const ivy = await signInAs("ivy");

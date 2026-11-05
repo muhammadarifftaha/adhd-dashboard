@@ -70,23 +70,32 @@ export async function createReminder(input: unknown): Promise<ReminderResult> {
   const userId = session.user.id;
 
   try {
-    const pendingCount = await prisma.reminder.count({
-      where: { userId, status: "PENDING" },
+    // Count-then-insert must be atomic, or concurrent requests can each see a
+    // count under the cap and all insert. A per-user advisory lock (released at
+    // commit) serializes one user's creates without blocking anyone else's.
+    const reminder = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
+
+      const pendingCount = await tx.reminder.count({
+        where: { userId, status: "PENDING" },
+      });
+      if (pendingCount >= MAX_PENDING_REMINDERS) return null;
+
+      return tx.reminder.create({
+        data: {
+          userId,
+          title: data.title,
+          body: data.body || null,
+          remindAt: new Date(data.remindAt),
+        },
+      });
     });
-    if (pendingCount >= MAX_PENDING_REMINDERS) {
+
+    if (!reminder) {
       return {
         error: `You can have at most ${MAX_PENDING_REMINDERS} pending reminders.`,
       };
     }
-
-    const reminder = await prisma.reminder.create({
-      data: {
-        userId,
-        title: data.title,
-        body: data.body || null,
-        remindAt: new Date(data.remindAt),
-      },
-    });
     return { reminder: toDTO(reminder) };
   } catch (error) {
     log.error({ error, userId }, "Failed to create reminder");
