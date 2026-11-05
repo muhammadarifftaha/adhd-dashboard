@@ -29,7 +29,8 @@ export default async function Dashboard() {
   return (
     <main className="w-full flex-auto p-4">
       <CalendarPreferencesProvider value={normalizeCalendarPreferences(settings?.calendarPreferences)}>
-        <DashboardGrid initialLayouts={initialLayouts} />
+        {/* keyed on the layout so a reset from Preferences (which refreshes this page) re-seeds the grid */}
+        <DashboardGrid key={JSON.stringify(initialLayouts)} initialLayouts={initialLayouts} />
       </CalendarPreferencesProvider>
     </main>
   );

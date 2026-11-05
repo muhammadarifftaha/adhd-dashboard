@@ -127,3 +127,14 @@ export async function ensureAdmin(baseURL: string): Promise<void> {
     admin: true,
   });
 }
+
+/** Put a user's calendar and Today options back to the defaults (as if never changed). */
+export async function resetCalendarPreferences(email: string): Promise<void> {
+  await withDb(async (db) => {
+    await db.query(
+      `UPDATE user_settings SET "calendarPreferences" = NULL
+         WHERE id = (SELECT id FROM "user" WHERE email = $1)`,
+      [email],
+    );
+  });
+}

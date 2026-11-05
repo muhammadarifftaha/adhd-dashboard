@@ -5,6 +5,7 @@ import Calendar from "@components/dashboard/calendar";
 import RemindersWidget from "@components/reminders/reminders-widget";
 import TasksWidget from "@components/tasks/tasks-widget";
 import type { WidgetId } from "@lib/schema/dashboard";
+import type { PreferenceSlug } from "@lib/schema/preferences";
 import TodayWidget from "./today";
 
 function Placeholder({ label }: { label: string }) {
@@ -18,6 +19,8 @@ function Placeholder({ label }: { label: string }) {
 type WidgetDefinition = {
   title: string;
   icon: ReactNode;
+  /** The Preferences section for this widget; its header gets a settings link to it. */
+  settings?: PreferenceSlug;
   content: ReactNode;
 };
 
@@ -26,11 +29,13 @@ type WidgetDefinition = {
 export const WIDGETS: Record<WidgetId, WidgetDefinition> = {
   calendar: {
     title: "Calendar",
+    settings: "calendar",
     icon: <CalendarDays className="size-4 text-muted-foreground" />,
     content: <Calendar />,
   },
   today: {
     title: "Today",
+    settings: "today",
     icon: <Sun className="size-4 text-muted-foreground" />,
     content: <TodayWidget />,
   },
@@ -41,11 +46,13 @@ export const WIDGETS: Record<WidgetId, WidgetDefinition> = {
   },
   tasks: {
     title: "Tasks",
+    settings: "tasks",
     icon: <ListTodo className="size-4 text-muted-foreground" />,
     content: <TasksWidget />,
   },
   reminders: {
     title: "Reminders",
+    settings: "reminders",
     icon: <Bell className="size-4 text-muted-foreground" />,
     content: <RemindersWidget />,
   },

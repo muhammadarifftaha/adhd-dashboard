@@ -164,7 +164,7 @@ export default function DashboardGrid({
             containerPadding={[0, 0]}
             // `bounded` keeps a dragged card inside the grid so it can't be pulled
             // off-screen and make the page grow scrollbars.
-            dragConfig={{ enabled: !locked, bounded: true, handle: ".drag-handle" }}
+            dragConfig={{ enabled: !locked, bounded: true, handle: ".drag-handle", cancel: ".no-drag" }}
             resizeConfig={{
               enabled: !locked,
               handles: ["se"],
@@ -176,7 +176,7 @@ export default function DashboardGrid({
           >
             {WIDGET_IDS.map((id) => (
               <div key={id}>
-                <WidgetCard title={WIDGETS[id].title} icon={WIDGETS[id].icon}>
+                <WidgetCard title={WIDGETS[id].title} icon={WIDGETS[id].icon} settings={WIDGETS[id].settings}>
                   {WIDGETS[id].content}
                 </WidgetCard>
               </div>

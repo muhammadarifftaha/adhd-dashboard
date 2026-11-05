@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { ensureAdmin, seedUser } from "./helpers";
 
@@ -19,6 +19,18 @@ async function signIn(page: Page) {
 const quickInput = (page: Page) => page.getByLabel("New task", { exact: true });
 const quickForm = (page: Page) => page.locator("form").filter({ has: quickInput(page) });
 const dialog = (page: Page) => page.getByRole("dialog");
+// The Tasks widget's settings link opens Preferences as a modal over the dashboard.
+const modal = (page: Page) => page.getByRole("dialog", { name: "Preferences" });
+async function openTasksSettings(page: Page) {
+  await page.getByRole("link", { name: "Tasks settings" }).click();
+  await expect(modal(page)).toBeVisible();
+}
+// Save is disabled both while a save is in flight and once it has finished; only the
+// second means the form is clean (the first still has unsaved changes).
+async function expectSaved(save: Locator) {
+  await expect(save).toBeDisabled();
+  await expect(save.locator(".animate-spin")).toHaveCount(0);
+}
 const row = (page: Page, title: string) => page.getByRole("listitem").filter({ hasText: title });
 
 // The pickers are shadcn Selects (a combobox button + a listbox rendered in a
@@ -27,6 +39,8 @@ const row = (page: Page, title: string) => page.getByRole("listitem").filter({ h
 async function pick(page: Page, name: string, option: string) {
   await page.getByRole("combobox", { name, exact: true }).click();
   await page.getByRole("option", { name: option, exact: true }).click();
+  // Wait for the list to finish closing, so the next picker can't find this one's options.
+  await expect(page.getByRole("option")).toHaveCount(0);
 }
 
 async function quickAdd(page: Page, title: string) {
@@ -100,7 +114,73 @@ test.describe("tasks widget", () => {
     await expect(row(page, "Quick two")).toHaveCount(0);
   });
 
-  test("renames the priority levels and shows the new name", async ({ page }) => {
+  test("adds a type and a tag from the Preferences modal before any task uses them", async ({ page }) => {
+    await signIn(page);
+    await expect(quickInput(page)).toBeVisible({ timeout: 30_000 });
+
+    await openTasksSettings(page);
+    const types = modal(page).getByRole("region", { name: "Types", exact: true });
+    const tags = modal(page).getByRole("region", { name: "Tags", exact: true });
+
+    await types.getByLabel("New type").fill("Dialog-type");
+    await types.getByRole("button", { name: "Add type" }).click();
+    await expect(types.getByRole("listitem").filter({ hasText: "Dialog-type" })).toBeVisible();
+    await tags.getByLabel("New tag").fill("dialog-tag");
+    await tags.getByRole("button", { name: "Add tag" }).click();
+    await expect(tags.getByRole("listitem").filter({ hasText: "dialog-tag" })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // The widget's filters now offer them, with no task having either.
+    await page.getByRole("combobox", { name: "Filter by type" }).click();
+    await expect(page.getByRole("option", { name: "Dialog-type", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("option")).toHaveCount(0);
+
+    // And a new task can use a type that already exists (typed in any case) without duplicating it.
+    await quickAdd(page, "Uses dialog type");
+    await page.getByRole("button", { name: "Edit task: Uses dialog type" }).click();
+    await page.getByLabel("Type", { exact: true }).fill("dialog-TYPE");
+    await dialog(page).getByRole("button", { name: "Save" }).click();
+    await expect(dialog(page)).toHaveCount(0);
+    await openTasksSettings(page);
+    // Still one "Dialog-type" (other types, made by other tests, may be listed too).
+    await expect(
+      modal(page)
+        .getByRole("region", { name: "Types", exact: true })
+        .getByRole("listitem")
+        .filter({ hasText: /dialog-type/i }),
+    ).toHaveCount(1);
+
+    // Clean up so other specs start with none.
+    await modal(page).getByRole("button", { name: "Delete type Dialog-type" }).click();
+    await modal(page).getByRole("button", { name: "Delete tag dialog-tag" }).click();
+  });
+
+  test("offers four priority levels and four urgency levels, up to Maximum and Urgent", async ({ page }) => {
+    await signIn(page);
+    await expect(quickInput(page)).toBeVisible({ timeout: 30_000 });
+    await quickAdd(page, "Top levels");
+
+    await page.getByRole("button", { name: "Edit task: Top levels" }).click();
+    const options = async (name: string) => {
+      await page.getByRole("combobox", { name, exact: true }).click();
+      await expect(page.getByRole("option").first()).toBeVisible(); // the list has opened
+      const texts = await page.getByRole("option").allTextContents();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("option")).toHaveCount(0); // fully closed before the next list opens
+      return texts;
+    };
+    expect(await options("Priority")).toEqual(["Low", "Medium", "High", "Maximum"]);
+    expect(await options("Urgency")).toEqual(["Low", "Medium", "High", "Urgent"]);
+
+    await pick(page, "Priority", "Maximum");
+    await pick(page, "Urgency", "Urgent");
+    await dialog(page).getByRole("button", { name: "Save" }).click();
+    await expect(row(page, "Top levels").getByText("Maximum")).toBeVisible();
+    await expect(row(page, "Top levels").getByText("Urgent")).toBeVisible();
+  });
+
+  test("relabels the priority levels and shows the new label", async ({ page }) => {
     await signIn(page);
     await expect(quickInput(page)).toBeVisible({ timeout: 30_000 });
     await quickAdd(page, "Rename check");
@@ -110,25 +190,28 @@ test.describe("tasks widget", () => {
     await dialog(page).getByRole("button", { name: "Save" }).click();
     await expect(row(page, "Rename check").getByText("High")).toBeVisible();
 
-    await page.getByRole("button", { name: "Customise tasks" }).click();
-    await dialog(page).getByLabel("priority level 3 name").fill("Critical");
-    await dialog(page).getByRole("button", { name: "Save names" }).click();
-    await expect(page.getByText("Names saved.")).toBeVisible();
+    await openTasksSettings(page);
+    await modal(page).getByRole("group", { name: "Priority labels" }).getByLabel("Level 3", { exact: true }).fill("Critical");
+    await modal(page).getByRole("button", { name: "Save priority labels" }).click();
+    await expect(page.getByText("Priority labels saved.")).toBeVisible();
+    // Closing before the save has finished would (rightly) ask about unsaved changes.
+    await expectSaved(modal(page).getByRole("button", { name: "Save priority labels" }));
     await page.keyboard.press("Escape");
 
     await expect(row(page, "Rename check").getByText("Critical")).toBeVisible();
     await expect(row(page, "Rename check").getByText("High")).toHaveCount(0);
 
     // Duplicate names are refused and nothing changes.
-    await page.getByRole("button", { name: "Customise tasks" }).click();
-    await dialog(page).getByLabel("priority level 1 name").fill("critical");
-    await dialog(page).getByRole("button", { name: "Save names" }).click();
-    await expect(dialog(page).getByRole("alert")).toHaveText("Each level needs a different name");
+    await openTasksSettings(page);
+    await modal(page).getByRole("group", { name: "Priority labels" }).getByLabel("Level 1 (lowest)", { exact: true }).fill("critical");
+    await modal(page).getByRole("button", { name: "Save priority labels" }).click();
+    await expect(modal(page).getByRole("alert")).toHaveText("Each level needs a different label");
 
     // Put the defaults back so other specs see the usual names.
-    await dialog(page).getByRole("button", { name: "Reset to defaults" }).click();
-    await dialog(page).getByRole("button", { name: "Save names" }).click();
-    await expect(page.getByText("Names saved.").first()).toBeVisible();
+    await modal(page).getByRole("region", { name: "Priority", exact: true }).getByRole("button", { name: "Revert to default" }).click();
+    await modal(page).getByRole("button", { name: "Save priority labels" }).click();
+    await expect(page.getByText("Priority labels saved.").first()).toBeVisible();
+    await expectSaved(modal(page).getByRole("button", { name: "Save priority labels" }));
     await page.keyboard.press("Escape");
     await expect(row(page, "Rename check").getByText("High")).toBeVisible();
   });
@@ -150,7 +233,7 @@ test.describe("tasks widget", () => {
       await f.getByLabel("Tags").fill("alpha");
       await f.getByLabel("Tags").press("Enter");
       await pick(page, "Priority", "Low");
-      await pick(page, "Urgency", "Not urgent");
+      await pick(page, "Urgency", "Low");
       await f.getByLabel("Deadline date").fill("2020-01-01"); // long past
       await pick(page, "Reminder", "Custom date & time…");
       await f.getByLabel("Reminder date").fill("2099-03-03");

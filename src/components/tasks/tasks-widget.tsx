@@ -19,7 +19,6 @@ import {
   Loader2Icon,
   PencilIcon,
   PlusIcon,
-  SettingsIcon,
   Trash2Icon,
   ZapIcon,
 } from "lucide-react";
@@ -29,9 +28,9 @@ import { Button } from "@components/ui/button";
 import { Checkbox } from "@components/ui/checkbox";
 import { Input } from "@components/ui/input";
 import { createTask, deleteTask, loadTasks, setTaskDone } from "@components/tasks/actions";
-import { ManageDialog } from "@components/tasks/manage-dialog";
 import { OptionSelect } from "@components/tasks/option-select";
 import { TaskDialog, type TaskDialogState } from "@components/tasks/task-dialog";
+import { useOnPreferencesChanged } from "@hooks/use-preferences-refresh";
 import { cn } from "@lib/utils";
 import {
   DEFAULT_TASK_LABELS,
@@ -83,7 +82,6 @@ export default function TasksWidget() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [dialog, setDialog] = useState<TaskDialogState>({ mode: "closed" });
-  const [managing, setManaging] = useState(false);
 
   // Guard against a slow, superseded response overwriting a newer one.
   const requestId = useRef(0);
@@ -98,6 +96,10 @@ export default function TasksWidget() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Labels, types and tags are managed in Preferences (a modal over this widget), so
+  // reload when something there changes.
+  useOnPreferencesChanged(() => void load());
 
   const quickAdd = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -338,16 +340,6 @@ export default function TasksWidget() {
             aria-label="Filter by tag"
           />
         )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="ml-auto"
-          onClick={() => setManaging(true)}
-          aria-label="Customise tasks"
-        >
-          <SettingsIcon />
-        </Button>
       </div>
 
       {loaded && rows.length === 0 ? (
@@ -371,7 +363,6 @@ export default function TasksWidget() {
       )}
 
       <TaskDialog state={dialog} data={data} onClose={() => setDialog({ mode: "closed" })} onChanged={load} />
-      <ManageDialog open={managing} data={data} onClose={() => setManaging(false)} onChanged={load} />
     </div>
   );
 }
