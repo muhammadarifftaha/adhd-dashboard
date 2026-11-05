@@ -15,44 +15,17 @@ import {
   markNotificationRead,
 } from "@components/notifications/actions";
 import type { NotificationDTO, NotificationList } from "@lib/schema/notification";
+import {
+  getPermission,
+  getServerPermission,
+  notifyPermissionChanged,
+  subscribePermission,
+} from "@hooks/browser-permission";
 
 // New notifications are picked up by polling (also on tab focus). Fine for a
 // reminder that already fires within ~30s of its time; swap for SSE later if
 // instant push is wanted.
 const POLL_MS = 15_000;
-
-export type BrowserPermission = NotificationPermission | "unsupported";
-
-/* ── browser permission, as an external store ──────────────────────────────
-   `Notification.permission` can change outside React (the user flips it in site
-   settings, or answers our prompt), so subscribe instead of reading once. The
-   server snapshot is "unsupported" so SSR and hydration agree. */
-const permissionListeners = new Set<() => void>();
-const notifyPermissionChanged = () => permissionListeners.forEach((l) => l());
-
-function subscribePermission(listener: () => void) {
-  permissionListeners.add(listener);
-  let status: PermissionStatus | undefined;
-  navigator.permissions
-    ?.query({ name: "notifications" })
-    .then((s) => {
-      status = s;
-      s.onchange = listener;
-    })
-    .catch(() => {
-      /* Permissions API unavailable: we still refresh after our own prompt. */
-    });
-  return () => {
-    permissionListeners.delete(listener);
-    if (status) status.onchange = null;
-  };
-}
-
-function getPermission(): BrowserPermission {
-  return typeof Notification === "undefined" ? "unsupported" : Notification.permission;
-}
-
-const getServerPermission = (): BrowserPermission => "unsupported";
 
 /* ── the hook ──────────────────────────────────────────────────────────── */
 

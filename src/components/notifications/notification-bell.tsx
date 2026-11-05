@@ -7,6 +7,7 @@ import {
   BellOffIcon,
   BellRingIcon,
   CheckCheckIcon,
+  Loader2Icon,
   Trash2Icon,
 } from "lucide-react";
 
@@ -19,6 +20,7 @@ import {
   SheetTitle,
 } from "@components/ui/sheet";
 import { useNotifications } from "@hooks/use-notifications";
+import { useWebPush } from "@hooks/use-web-push";
 import { cn } from "@lib/utils";
 
 export default function NotificationBell() {
@@ -36,6 +38,9 @@ export default function NotificationBell() {
     // Clicking the native browser notification brings the user to the sheet.
     onBrowserNotificationClick: () => setOpen(true),
   });
+  // Web push: alerts that also arrive when the app isn't open. Only offered when
+  // the server has it configured and this browser supports it.
+  const push = useWebPush({ onOpenNotifications: () => setOpen(true) });
 
   return (
     <>
@@ -69,28 +74,79 @@ export default function NotificationBell() {
             </SheetDescription>
           </SheetHeader>
 
-          {permission === "default" && (
-            <div className="mx-4 mt-3 flex items-center gap-3 rounded-lg border bg-muted/40 p-3">
-              <BellRingIcon className="size-4 shrink-0 text-muted-foreground" />
-              <p className="flex-1 text-xs text-muted-foreground">
-                Get a desktop alert when a reminder goes off.
-              </p>
-              <Button type="button" size="sm" onClick={() => void requestPermission()}>
-                Enable
-              </Button>
-            </div>
-          )}
-          {permission === "denied" && (
-            <p className="mx-4 mt-3 text-xs text-muted-foreground">
-              Desktop alerts are blocked for this site. Allow notifications in your
-              browser&apos;s site settings to get them.
-            </p>
-          )}
-          {permission === "granted" && (
-            <p className="mx-4 mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
-              <BellRingIcon className="size-3.5" />
-              Desktop alerts are on.
-            </p>
+          {push.available ? (
+            <>
+              {push.subscribed ? (
+                <div className="mx-4 mt-3 flex items-center gap-3 rounded-lg border bg-muted/40 p-3">
+                  <BellRingIcon className="size-4 shrink-0 text-muted-foreground" />
+                  <p className="flex-1 text-xs text-muted-foreground">
+                    Push notifications are on for this device, even when the app is closed.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={push.busy}
+                    onClick={() => void push.disable()}
+                  >
+                    {push.busy && <Loader2Icon className="animate-spin" />}
+                    Turn off
+                  </Button>
+                </div>
+              ) : permission === "denied" ? (
+                <p className="mx-4 mt-3 text-xs text-muted-foreground">
+                  Notifications are blocked for this site. Allow them in your browser&apos;s
+                  site settings to get push alerts.
+                </p>
+              ) : (
+                <div className="mx-4 mt-3 flex items-center gap-3 rounded-lg border bg-muted/40 p-3">
+                  <BellRingIcon className="size-4 shrink-0 text-muted-foreground" />
+                  <p className="flex-1 text-xs text-muted-foreground">
+                    Get alerts even when this tab is closed.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={push.busy}
+                    onClick={() => void push.enable()}
+                  >
+                    {push.busy && <Loader2Icon className="animate-spin" />}
+                    Enable
+                  </Button>
+                </div>
+              )}
+              {push.error && (
+                <p role="alert" className="mx-4 mt-2 text-xs text-destructive">
+                  {push.error}
+                </p>
+              )}
+            </>
+          ) : (
+            <>
+              {permission === "default" && (
+                <div className="mx-4 mt-3 flex items-center gap-3 rounded-lg border bg-muted/40 p-3">
+                  <BellRingIcon className="size-4 shrink-0 text-muted-foreground" />
+                  <p className="flex-1 text-xs text-muted-foreground">
+                    Get a desktop alert when a reminder goes off.
+                  </p>
+                  <Button type="button" size="sm" onClick={() => void requestPermission()}>
+                    Enable
+                  </Button>
+                </div>
+              )}
+              {permission === "denied" && (
+                <p className="mx-4 mt-3 text-xs text-muted-foreground">
+                  Desktop alerts are blocked for this site. Allow notifications in your
+                  browser&apos;s site settings to get them.
+                </p>
+              )}
+              {permission === "granted" && (
+                <p className="mx-4 mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <BellRingIcon className="size-3.5" />
+                  Desktop alerts are on.
+                </p>
+              )}
+            </>
           )}
 
           {items.length > 0 && (

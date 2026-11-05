@@ -36,11 +36,12 @@ model User {
   // Better Auth two-factor plugin
   twoFactorEnabled Boolean? @default(false)
 
-  userSettings  UserSettings?
-  twoFactor     TwoFactor[]
-  events        Event[]
-  reminders     Reminder[]
-  notifications Notification[]
+  userSettings      UserSettings?
+  twoFactor         TwoFactor[]
+  events            Event[]
+  reminders         Reminder[]
+  notifications     Notification[]
+  pushSubscriptions PushSubscription[]
 
   @@unique([email])
   @@unique([username])
@@ -206,4 +207,23 @@ model Notification {
   @@index([userId, createdAt]) // the inbox listing
   @@index([userId, readAt]) // the unread count
   @@map("notification")
+}
+
+// One browser/device that has opted in to web push (a `PushSubscription` in the
+// browser's terms). The endpoint is the push service's URL for that browser and is
+// globally unique; p256dh/auth are the keys the payload is encrypted to.
+// Rows are deleted when the push service reports the subscription gone (404/410).
+model PushSubscription {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint      String    @unique
+  p256dh        String
+  auth          String
+  userAgent     String?
+  createdAt     DateTime  @default(now())
+  lastSuccessAt DateTime?
+
+  @@index([userId])
+  @@map("push_subscription")
 }

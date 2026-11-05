@@ -105,6 +105,18 @@ export async function countNotifications(email: string): Promise<number> {
   });
 }
 
+/** How many web push subscriptions the user with this email has. */
+export async function countPushSubscriptions(email: string): Promise<number> {
+  return withDb(async (db) => {
+    const { rows } = await db.query<{ count: string }>(
+      `SELECT COUNT(*)::int AS count FROM push_subscription
+       WHERE "userId" = (SELECT id FROM "user" WHERE email = $1)`,
+      [email],
+    );
+    return Number(rows[0]?.count ?? 0);
+  });
+}
+
 /** Ensure at least one admin exists so the first-run gate lets normal routes load. */
 export async function ensureAdmin(baseURL: string): Promise<void> {
   if ((await countAdmins()) > 0) return;

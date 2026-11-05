@@ -1,6 +1,11 @@
 import { defineConfig, devices } from "@playwright/test";
 
+import { generateVapidKeys } from "./src/lib/push/crypto";
 import { testDatabaseUrl } from "./tests/setup/test-database-url";
+
+// Throwaway VAPID keys for the E2E server. This config is evaluated by the main
+// process, which is the one that starts the server, so the keys are consistent for it.
+const vapidKeys = generateVapidKeys();
 
 // A dedicated port so the E2E server never reuses (and never writes to) a dev
 // server that might be pointed at the real database.
@@ -18,6 +23,10 @@ const serverEnv: Record<string, string> = {
   AUTH_EMAIL_TRANSPORT: "noop",
   // Fire due reminders within ~1s (default 30s) so notification specs don't wait.
   REMINDER_SCAN_INTERVAL_MS: "1000",
+  // Web push on, with throwaway keys (the specs never reach a real push service).
+  VAPID_PUBLIC_KEY: vapidKeys.publicKey,
+  VAPID_PRIVATE_KEY: vapidKeys.privateKey,
+  VAPID_SUBJECT: "mailto:e2e@example.com",
   RESEND_API_KEY: process.env.RESEND_API_KEY ?? "re_test_dummy_key",
   EMAIL_FROM: process.env.EMAIL_FROM ?? "test@example.com",
   // Object storage isn't exercised by the auth flows; dummy values keep any

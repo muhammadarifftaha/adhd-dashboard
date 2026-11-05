@@ -50,7 +50,9 @@ export const config = {
   matcher: [
     // Exclude API routes, Next internals, metadata files (favicon/sitemap/robots),
     // and all shipped static asset extensions so auth/redirect gating never blocks
-    // assets and never pays the per-request DB/auth cost for them.
-    "/((?!api|_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|.*\\.(?:png|jpg|jpeg|gif|webp|svg|ico)$).*)",
+    // assets and never pays the per-request DB/auth cost for them. `sw.js` (the
+    // web-push service worker) must never be redirected: browsers refuse to
+    // register a service worker script that sits behind a redirect.
+    "/((?!api|_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|sw\\.js$|.*\\.(?:png|jpg|jpeg|gif|webp|svg|ico)$).*)",
   ],
 };

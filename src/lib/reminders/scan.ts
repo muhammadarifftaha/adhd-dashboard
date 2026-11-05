@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
+import { pushNotificationToUser, type PushNotification } from "@/lib/push/notify";
 import { MAX_REMINDER_ATTEMPTS } from "@/lib/schema/reminder";
 
 const BATCH_SIZE = 50;
@@ -70,27 +71,37 @@ export async function scanDueReminders(): Promise<ScanResult> {
   const due = await claimDue();
   result.claimed = due.length;
 
+  // Notifications created this scan, to push once they're safely committed.
+  const delivered: (PushNotification & { userId: string })[] = [];
+
   for (const reminder of due) {
     try {
       // Guarded on SENDING so a stale-claim reclaim by another process can't be
       // overwritten. The notification is created in the same transaction, and
       // only if this scan actually made the transition, so it can't duplicate.
-      await prisma.$transaction(async (tx) => {
+      const created = await prisma.$transaction(async (tx) => {
         const { count } = await tx.reminder.updateMany({
           where: { id: reminder.id, status: "SENDING" },
           data: { status: "SENT", deliveredAt: new Date() },
         });
-        if (count > 0) {
-          await tx.notification.create({
-            data: {
-              userId: reminder.userId,
-              type: "reminder",
-              title: reminder.title,
-              body: reminder.body,
-            },
-          });
-        }
+        if (count === 0) return null;
+        return tx.notification.create({
+          data: {
+            userId: reminder.userId,
+            type: "reminder",
+            title: reminder.title,
+            body: reminder.body,
+          },
+        });
       });
+      if (created) {
+        delivered.push({
+          userId: created.userId,
+          id: created.id,
+          title: created.title,
+          body: created.body,
+        });
+      }
       result.sent++;
     } catch (error) {
       const exhausted = reminder.attempts >= MAX_REMINDER_ATTEMPTS;
@@ -110,6 +121,11 @@ export async function scanDueReminders(): Promise<ScanResult> {
       else result.retried++;
     }
   }
+
+  // Web push is an extra, best-effort route to the in-app notification (which is
+  // already committed). It never throws and can't fail a reminder; it runs after
+  // the loop so one slow push service can't hold up delivering the others.
+  await Promise.allSettled(delivered.map(({ userId, ...notification }) => pushNotificationToUser(userId, notification)));
 
   if (result.sent || result.retried || result.failed) log.info(result, "Reminder scan finished");
   return result;

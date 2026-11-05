@@ -18,6 +18,7 @@
     "db:reset": "docker compose down -v",
     "db:logs": "docker compose logs -f db garage",
     "storage:init": "sh scripts/storage-init.sh",
+    "push:keys": "tsx scripts/generate-vapid-keys.ts",
     "db:migrate": "prisma migrate dev",
     "db:seed": "prisma db seed",
     "db:studio": "prisma studio",

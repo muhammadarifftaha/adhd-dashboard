@@ -12,6 +12,9 @@ type NativeCall = { title: string; body?: string; tag?: string };
 // fires a native notification with the right content, up to the browser boundary.
 async function installFakeNotification(page: Page) {
   await page.addInitScript(() => {
+    // This spec covers the in-tab path. Push is configured on the E2E server, so
+    // hide the Push API, as a browser without it would, to get that path.
+    delete (window as unknown as { PushManager?: unknown }).PushManager;
     const calls: unknown[] = [];
     (window as unknown as { __native: unknown[] }).__native = calls;
     class FakeNotification {
