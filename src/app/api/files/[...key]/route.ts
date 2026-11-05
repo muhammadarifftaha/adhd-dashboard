@@ -23,14 +23,11 @@ export async function GET(
 
   try {
     const object = await getObject(objectKey);
-    if (!object.Body) {
-      return new Response("Not found", { status: 404 });
-    }
-    // transformToWebStream() yields a web ReadableStream the Response can stream
-    // directly, so large files never buffer fully in memory.
-    return new Response(object.Body.transformToWebStream(), {
+    // The body is a web ReadableStream the Response can stream directly, so
+    // large files never buffer fully in memory.
+    return new Response(object.body, {
       headers: {
-        "Content-Type": object.ContentType ?? "application/octet-stream",
+        "Content-Type": object.contentType,
         // Private (per-user) but cacheable by the browser for a short while.
         "Cache-Control": "private, max-age=3600",
       },
