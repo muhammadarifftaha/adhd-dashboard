@@ -66,6 +66,26 @@ describe("signUpSchema", () => {
     ).toBe(false);
   });
 
+  it.each(["Passw0rd-ok", "Passw0rd_ok", "Pass.word1", "(Pass)w0rd+=", "Pass[w]0rd~?"])(
+    "accepts the common symbol in %s",
+    (password) => {
+      expect(
+        signUpSchema.safeParse({ ...valid, password, matchPassword: password })
+          .success,
+      ).toBe(true);
+    },
+  );
+
+  it.each(["Pass word1!", "Passw0rd'!", 'Passw0rd"!', "Passw0rd\\!", "Passw0rd<!>", "Passw0rd|!", "Passw0rd;!", "Passw0rd:!"])(
+    "rejects the disallowed character in %j",
+    (password) => {
+      expect(
+        signUpSchema.safeParse({ ...valid, password, matchPassword: password })
+          .success,
+      ).toBe(false);
+    },
+  );
+
   it("rejects mismatched passwords with an error on matchPassword", () => {
     const result = signUpSchema.safeParse({
       ...valid,

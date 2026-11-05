@@ -7,6 +7,9 @@ import { toast } from "sonner";
 import { Loader2Icon } from "lucide-react";
 
 import { authClient } from "@/lib/auth-client";
+// Same strength rule as sign-up. Better Auth re-validates server-side regardless;
+// this is just for fast client feedback.
+import { PASSWORD_MESSAGE, PASSWORD_REGEX } from "@/lib/schema/password";
 import { useSession } from "@hooks/use-session";
 import { changeUsername } from "./actions";
 import { Button } from "@components/ui/button";
@@ -22,11 +25,6 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@components/ui/dialog";
-
-// Same strength rule as sign-up (letter + number + special, min 8). Better Auth
-// re-validates server-side regardless; this is just for fast client feedback.
-const STRONG_PASSWORD =
-  /^(?=.*[A-Za-z])(?=.*\d)(?=.*[!@#$%^&*])[A-Za-z\d!@#$%^&*]+$/;
 
 const submitLabel = (isSubmitting: boolean, label: string) => (
   <>
@@ -200,10 +198,7 @@ const passwordSchema = z
     newPassword: z
       .string()
       .min(8, "Password must be at least 8 characters")
-      .regex(
-        STRONG_PASSWORD,
-        "Must include a letter, a number, and a special character",
-      ),
+      .regex(PASSWORD_REGEX, PASSWORD_MESSAGE),
     confirmPassword: z.string(),
   })
   .refine((d) => d.newPassword === d.confirmPassword, {

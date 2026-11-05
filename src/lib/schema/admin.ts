@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { PASSWORD_MESSAGE, PASSWORD_REGEX } from "./password";
+
 export const signUpAdminSchema = z
   .object({
     username: z
@@ -13,10 +15,7 @@ export const signUpAdminSchema = z
     password: z
       .string()
       .min(8, "Password must be at least 8 characters")
-      .regex(
-        /^(?=.*[A-Za-z])(?=.*\d)(?=.*[!@#$%^&*])[A-Za-z\d!@#$%^&*]+$/,
-        "Password must contain at least one letter and one number and one special character",
-      ),
+      .regex(PASSWORD_REGEX, PASSWORD_MESSAGE),
     matchPassword: z.string(),
     email: z.email("Invalid email address"),
     name: z.string().min(1, "Name is required"),
