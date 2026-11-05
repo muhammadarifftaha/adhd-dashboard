@@ -58,6 +58,36 @@ test.describe("reminders widget", () => {
     ).toHaveCount(0);
   });
 
+  test("edits a reminder in place, then deletes it", async ({ page }) => {
+    await signIn(page);
+    const title = page.getByLabel("Reminder", { exact: true });
+    await expect(title).toBeVisible({ timeout: 30_000 });
+
+    await title.fill("Water the plants");
+    await addButton(page).click();
+    await expect(page.getByText("Water the plants")).toBeVisible();
+
+    await page.getByRole("button", { name: "Edit reminder: Water the plants" }).click();
+    const editTitle = page.getByLabel("Edit reminder title");
+    await expect(editTitle).toHaveValue("Water the plants");
+
+    // An editor with a past time is rejected without leaving edit mode.
+    await page.getByLabel("Edit reminder date").fill("2020-01-01");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "future" })).toBeVisible();
+
+    await editTitle.fill("Water the ferns");
+    await page.getByLabel("Edit reminder date").fill("2099-01-01");
+    await page.getByRole("button", { name: "Save" }).click();
+
+    await expect(page.getByText("Reminder updated.")).toBeVisible();
+    await expect(page.getByText("Water the ferns")).toBeVisible();
+    await expect(page.getByText("Water the plants")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Delete reminder: Water the ferns" }).click();
+    await expect(page.getByText("Water the ferns")).toHaveCount(0);
+  });
+
   test("validates the title and the time before submitting", async ({ page }) => {
     await signIn(page);
     const title = page.getByLabel("Reminder", { exact: true });

@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   cancelReminder,
   createReminder,
+  deleteReminder,
   listReminders,
+  updateReminder,
 } from "@/components/reminders/actions";
 import { scanDueReminders } from "@/lib/reminders/scan";
 import { MAX_PENDING_REMINDERS, MAX_REMINDER_ATTEMPTS } from "@/lib/schema/reminder";
@@ -194,6 +196,109 @@ describe("reminder actions", () => {
         error: "Reminder not found or already sent.",
       });
       expect(await statusOf(reminder.id)).toBe("SENT");
+    });
+  });
+
+  describe("updateReminder", () => {
+    it("changes the title and time of the caller's pending reminder", async () => {
+      const user = await signInAs("ivy");
+      const reminder = await insertReminder(user.id, {
+        body: "keep me",
+        attempts: 2,
+        remindAt: new Date(Date.now() + HOUR),
+      });
+      const later = inFuture(5 * HOUR);
+
+      const result = await updateReminder(reminder.id, { title: "  New title ", remindAt: later });
+
+      expect(result).toMatchObject({ reminder: { id: reminder.id, title: "New title", remindAt: later } });
+      const row = await prisma.reminder.findUniqueOrThrow({ where: { id: reminder.id } });
+      expect(row.title).toBe("New title");
+      expect(row.remindAt.toISOString()).toBe(later);
+      expect(row.body).toBe("keep me"); // not supplied, so untouched
+      expect(row.attempts).toBe(0); // a new time gets a fresh set of attempts
+      expect(row.status).toBe("PENDING");
+    });
+
+    it("applies the same validation as create", async () => {
+      const user = await signInAs("ivy");
+      const reminder = await insertReminder(user.id, { remindAt: new Date(Date.now() + HOUR) });
+
+      expect(await updateReminder(reminder.id, { title: " ", remindAt: inFuture() })).toEqual({
+        error: "Title is required",
+      });
+      expect(
+        await updateReminder(reminder.id, { title: "x", remindAt: new Date(Date.now() - HOUR).toISOString() }),
+      ).toEqual({ error: "Reminder time must be in the future" });
+      expect((await prisma.reminder.findUniqueOrThrow({ where: { id: reminder.id } })).title).toBe(
+        "Call the dentist",
+      );
+    });
+
+    it("cannot edit someone else's reminder", async () => {
+      const owner = await signInAs("ivy");
+      const reminder = await insertReminder(owner.id, { remindAt: new Date(Date.now() + HOUR) });
+
+      await signInAs("max");
+      expect(await updateReminder(reminder.id, { title: "hijacked", remindAt: inFuture() })).toEqual({
+        error: "Reminder not found or already sent.",
+      });
+      expect((await prisma.reminder.findUniqueOrThrow({ where: { id: reminder.id } })).title).toBe(
+        "Call the dentist",
+      );
+    });
+
+    it.each(["SENDING", "SENT", "CANCELLED", "FAILED"])("will not edit a %s reminder", async (status) => {
+      const user = await signInAs("ivy");
+      const reminder = await insertReminder(user.id, { status });
+
+      expect(await updateReminder(reminder.id, { title: "late edit", remindAt: inFuture() })).toEqual({
+        error: "Reminder not found or already sent.",
+      });
+      expect(await statusOf(reminder.id)).toBe(status);
+    });
+
+    it("returns an error without a session", async () => {
+      setCookieHeader("");
+      expect(await updateReminder("nope", { title: "x", remindAt: inFuture() })).toEqual({
+        error: "You must be signed in to edit a reminder.",
+      });
+    });
+  });
+
+  describe("deleteReminder", () => {
+    it.each(["PENDING", "SENT", "CANCELLED", "FAILED"])("deletes the caller's %s reminder", async (status) => {
+      const user = await signInAs("ivy");
+      const reminder = await insertReminder(user.id, { status });
+
+      expect(await deleteReminder(reminder.id)).toBeUndefined();
+      expect(await prisma.reminder.count({ where: { id: reminder.id } })).toBe(0);
+    });
+
+    it("refuses to delete a reminder that is being delivered", async () => {
+      const user = await signInAs("ivy");
+      const reminder = await insertReminder(user.id, { status: "SENDING" });
+
+      expect(await deleteReminder(reminder.id)).toEqual({
+        error: "Reminder not found, or it is being delivered.",
+      });
+      expect(await statusOf(reminder.id)).toBe("SENDING");
+    });
+
+    it("cannot delete someone else's reminder", async () => {
+      const owner = await signInAs("ivy");
+      const reminder = await insertReminder(owner.id);
+
+      await signInAs("max");
+      expect((await deleteReminder(reminder.id))?.error).toBeTruthy();
+      expect(await prisma.reminder.count({ where: { id: reminder.id } })).toBe(1);
+    });
+
+    it("returns an error without a session", async () => {
+      setCookieHeader("");
+      expect(await deleteReminder("nope")).toEqual({
+        error: "You must be signed in to delete a reminder.",
+      });
     });
   });
 });

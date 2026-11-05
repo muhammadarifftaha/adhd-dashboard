@@ -103,6 +103,73 @@ export async function createReminder(input: unknown): Promise<ReminderResult> {
   }
 }
 
+/**
+ * Change the title, time or note of a reminder that hasn't fired yet. Once the
+ * scan has claimed it (or it was delivered/cancelled/failed) it is history and
+ * can no longer be edited.
+ */
+export async function updateReminder(id: string, input: unknown): Promise<ReminderResult> {
+  const log = logger.child({ function: "updateReminder", module: "reminders" });
+
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session) return { error: "You must be signed in to edit a reminder." };
+
+  // Same rules as creating one, including "must be in the future".
+  const parsed = reminderInputSchema.safeParse(input);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Invalid reminder." };
+  }
+  const data = parsed.data;
+  const userId = session.user.id;
+
+  try {
+    // One statement scoped by owner and status: it can't touch someone else's
+    // reminder, and it can't race a send that just claimed this one (the scan
+    // flips PENDING to SENDING, after which this matches nothing).
+    const { count } = await prisma.reminder.updateMany({
+      where: { id, userId, status: "PENDING" },
+      data: {
+        title: data.title,
+        // Omitted keeps the existing note; an empty string clears it.
+        ...(data.body !== undefined && { body: data.body || null }),
+        remindAt: new Date(data.remindAt),
+        attempts: 0, // a new time deserves a fresh set of delivery attempts
+      },
+    });
+    if (count === 0) return { error: "Reminder not found or already sent." };
+
+    const reminder = await prisma.reminder.findFirst({ where: { id, userId } });
+    if (!reminder) return { error: "Reminder not found or already sent." };
+    return { reminder: toDTO(reminder) };
+  } catch (error) {
+    log.error({ error, userId, id }, "Failed to update reminder");
+    return { error: "Could not update the reminder. Please try again." };
+  }
+}
+
+/**
+ * Permanently delete a reminder, whatever its state (this is how history is
+ * cleared). One being delivered right now is refused so it can't vanish mid-send.
+ */
+export async function deleteReminder(id: string): Promise<{ error: string } | undefined> {
+  const log = logger.child({ function: "deleteReminder", module: "reminders" });
+
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session) return { error: "You must be signed in to delete a reminder." };
+
+  try {
+    const { count } = await prisma.reminder.deleteMany({
+      where: { id, userId: session.user.id, status: { not: "SENDING" } },
+    });
+    if (count === 0) return { error: "Reminder not found, or it is being delivered." };
+  } catch (error) {
+    log.error({ error, userId: session.user.id, id }, "Failed to delete reminder");
+    return { error: "Could not delete the reminder. Please try again." };
+  }
+
+  return undefined;
+}
+
 /** Cancel a still-pending reminder. Sent/failed/cancelled ones are left alone. */
 export async function cancelReminder(
   id: string,
