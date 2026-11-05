@@ -18,6 +18,7 @@
     "db:reset": "docker compose down -v",
     "db:logs": "docker compose logs -f db minio",
     "db:migrate": "prisma migrate dev",
+    "db:seed": "prisma db seed",
     "db:studio": "prisma studio",
     "email:dev": "email dev --dir src/emails"
   },
