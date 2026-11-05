@@ -230,6 +230,79 @@ describe("savePushSubscription", () => {
   });
 });
 
+describe("savePushSubscription: takeover protection", () => {
+  const REFUSED = { error: "Could not enable push notifications. Please try again." };
+
+  async function ivyOwnsAnEndpoint() {
+    const ivy = await signInAs("ivy");
+    await signInAs("max");
+    const ivysKeys = makeSubscription().keys;
+    switchTo("ivy");
+    await savePushSubscription({ endpoint: `${FCM}/ivys-phone`, keys: ivysKeys });
+    const intact = async () =>
+      expect(
+        await prisma.pushSubscription.findUniqueOrThrow({ where: { endpoint: `${FCM}/ivys-phone` } }),
+      ).toMatchObject({ userId: ivy.id, p256dh: ivysKeys.p256dh, auth: ivysKeys.auth });
+    switchTo("max");
+    return { ivysKeys, intact };
+  }
+
+  it("refuses to give an endpoint to another account that doesn't hold its keys", async () => {
+    useVapidEnv();
+    const { intact } = await ivyOwnsAnEndpoint();
+
+    // Max knows the endpoint (say it leaked) but not the keys, so submits his own.
+    const result = await savePushSubscription({
+      endpoint: `${FCM}/ivys-phone`,
+      keys: makeSubscription().keys,
+    });
+
+    expect(result).toEqual(REFUSED);
+    await intact(); // still Ivy's, with Ivy's keys: her device keeps getting pushes
+  });
+
+  it.each([
+    ["only the public key matches", "p256dh"],
+    ["only the auth secret matches", "auth"],
+  ] as const)("refuses when %s", async (_label, matching) => {
+    useVapidEnv();
+    const { ivysKeys, intact } = await ivyOwnsAnEndpoint();
+    const other = makeSubscription().keys;
+
+    const result = await savePushSubscription({
+      endpoint: `${FCM}/ivys-phone`,
+      keys: { ...other, [matching]: ivysKeys[matching] },
+    });
+
+    expect(result).toEqual(REFUSED);
+    await intact();
+  });
+
+  it("still hands the endpoint over when the browser itself resends the identical keys", async () => {
+    useVapidEnv();
+    const { ivysKeys } = await ivyOwnsAnEndpoint(); // now acting as max, in "ivy's" browser
+
+    expect(await savePushSubscription({ endpoint: `${FCM}/ivys-phone`, keys: ivysKeys })).toBeUndefined();
+
+    const max = await prisma.user.findUniqueOrThrow({ where: { email: "max@example.com" } });
+    expect(
+      (await prisma.pushSubscription.findUniqueOrThrow({ where: { endpoint: `${FCM}/ivys-phone` } })).userId,
+    ).toBe(max.id);
+  });
+
+  it("the owner can still rotate their own keys", async () => {
+    useVapidEnv();
+    await ivyOwnsAnEndpoint();
+    switchTo("ivy");
+    const rotated = makeSubscription().keys;
+
+    expect(await savePushSubscription({ endpoint: `${FCM}/ivys-phone`, keys: rotated })).toBeUndefined();
+    expect(
+      (await prisma.pushSubscription.findUniqueOrThrow({ where: { endpoint: `${FCM}/ivys-phone` } })).p256dh,
+    ).toBe(rotated.p256dh);
+  });
+});
+
 describe("removePushSubscription", () => {
   it("removes the caller's own subscription", async () => {
     useVapidEnv();

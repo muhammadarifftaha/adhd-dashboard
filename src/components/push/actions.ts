@@ -1,5 +1,7 @@
 "use server";
 
+import { timingSafeEqual } from "node:crypto";
+
 import { headers } from "next/headers";
 import * as z from "zod";
 
@@ -37,6 +39,20 @@ const subscriptionSchema = z.object({
 });
 
 type ActionResult = { error: string } | undefined;
+
+// Compare subscription secrets in constant time, so the auth key can't be probed
+// through response timing.
+function sameKeys(
+  a: { p256dh: string; auth: string },
+  b: { p256dh: string; auth: string },
+): boolean {
+  const equal = (x: string, y: string) => {
+    const bx = Buffer.from(x);
+    const by = Buffer.from(y);
+    return bx.length === by.length && timingSafeEqual(bx, by);
+  };
+  return equal(a.p256dh, b.p256dh) && equal(a.auth, b.auth);
+}
 
 /** Register (or refresh) this browser's push subscription for the signed-in user. */
 export async function savePushSubscription(input: unknown): Promise<ActionResult> {
@@ -76,28 +92,45 @@ export async function savePushSubscription(input: unknown): Promise<ActionResult
   const userAgent = (await headers()).get("user-agent")?.slice(0, 300) ?? null;
 
   try {
-    const saved = await prisma.$transaction(async (tx) => {
+    const outcome = await prisma.$transaction(async (tx) => {
       // Serialize one user's saves so the cap check and the insert are atomic.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
+
+      // SECURITY: an endpoint already registered to a different account may only
+      // be taken over by someone who holds that subscription's secret keys, i.e.
+      // the browser itself (the same browser signing in as another user resends
+      // the identical subscription). Without this, anyone who learned another
+      // user's endpoint could reassign it to themselves and cut off that device.
+      const existing = await tx.pushSubscription.findUnique({
+        where: { endpoint },
+        select: { userId: true, p256dh: true, auth: true },
+      });
+      if (existing && existing.userId !== userId && !sameKeys(existing, keys)) {
+        return "conflict" as const;
+      }
 
       // Re-saving an existing endpoint is not a new device, so don't count it.
       const others = await tx.pushSubscription.count({
         where: { userId, endpoint: { not: endpoint } },
       });
-      if (others >= MAX_PUSH_SUBSCRIPTIONS_PER_USER) return false;
+      if (others >= MAX_PUSH_SUBSCRIPTIONS_PER_USER) return "full" as const;
 
-      // An endpoint identifies one browser profile. If it's already registered
-      // (e.g. someone signed in to a different account in the same browser), it
-      // now belongs to whoever is signed in.
+      // An endpoint identifies one browser profile, so it belongs to whoever is
+      // signed in on it now (proven above when it was someone else's).
       await tx.pushSubscription.upsert({
         where: { endpoint },
         create: { userId, endpoint, p256dh: keys.p256dh, auth: keys.auth, userAgent },
         update: { userId, p256dh: keys.p256dh, auth: keys.auth, userAgent },
       });
-      return true;
+      return "saved" as const;
     });
 
-    if (!saved) {
+    if (outcome === "conflict") {
+      // Deliberately the same generic message as any other failure, so this
+      // can't be used to find out whether an endpoint is registered.
+      return { error: "Could not enable push notifications. Please try again." };
+    }
+    if (outcome === "full") {
       return {
         error: `You can enable push on at most ${MAX_PUSH_SUBSCRIPTIONS_PER_USER} devices.`,
       };
