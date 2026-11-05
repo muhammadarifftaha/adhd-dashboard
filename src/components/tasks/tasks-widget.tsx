@@ -62,7 +62,8 @@ const ALL = "__all";
 const LEVEL_TONE = [
   "bg-muted text-muted-foreground",
   "bg-amber-500/15 text-amber-700 dark:text-amber-400",
-  "bg-red-500/15 text-red-700 dark:text-red-400",
+  "bg-orange-500/15 text-orange-700 dark:text-orange-400",
+  "bg-red-500/20 font-medium text-red-700 dark:text-red-400",
 ];
 
 const chip = "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] leading-none";

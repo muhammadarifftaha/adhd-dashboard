@@ -6,6 +6,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
 import type { Prisma } from "@/generated/prisma/client";
+import * as z from "zod";
 import { MAX_PENDING_REMINDERS } from "@/lib/schema/reminder";
 import {
   LINK_KINDS,
@@ -16,7 +17,9 @@ import {
   MAX_TASK_TYPES,
   createTaskSchema,
   normalizeTaskLabels,
-  taskLabelsSchema,
+  tagNameSchema,
+  taskLabelsUpdateSchema,
+  typeNameSchema,
   updateTaskSchema,
   type LinkKind,
   type TaskData,
@@ -399,26 +402,118 @@ export async function removeTaskLink(id: string): Promise<Result> {
 
 // ── Labels, types, tags ─────────────────────────────────────────────────────
 
-/** Rename the priority/urgency levels. */
+/**
+ * Set the labels of the priority levels, the urgency levels, or both. A scale that
+ * isn't in the input keeps its labels, so the two can be edited (and saved) independently.
+ */
 export async function saveTaskLabels(input: unknown): Promise<Result> {
   const userId = await currentUserId();
-  if (!userId) return { error: "You must be signed in to rename levels." };
+  if (!userId) return { error: "You must be signed in to change level labels." };
 
-  const parsed = taskLabelsSchema.safeParse(input);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid names." };
+  const parsed = taskLabelsUpdateSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid labels." };
 
-  try {
-    await prisma.userSettings.upsert({
+  const result = await writeAsUser("saveTaskLabels", userId, async (tx) => {
+    // Read-merge-write under the per-user lock, so two quick saves can't overwrite each other.
+    const current = await tx.userSettings.findUnique({ where: { id: userId }, select: { taskLabels: true } });
+    const merged = { ...normalizeTaskLabels(current?.taskLabels), ...parsed.data };
+    await tx.userSettings.upsert({
       where: { id: userId },
-      update: { taskLabels: parsed.data },
-      create: { id: userId, taskLabels: parsed.data },
+      update: { taskLabels: merged },
+      create: { id: userId, taskLabels: merged },
     });
-  } catch (error) {
-    logger.error({ error, userId, module: "tasks" }, "saveTaskLabels failed");
-    return { error: "Could not save the names. Please try again." };
-  }
-  return undefined;
+  });
+  return "error" in result ? result : undefined;
 }
+
+// ── Managing types and tags directly ────────────────────────────────────────
+// Types and tags can be made while adding a task (see resolveType/resolveTags), but
+// are also managed on their own: added, renamed and deleted from Preferences.
+
+type NamedKind = {
+  noun: "type" | "tag";
+  cap: number;
+  schema: z.ZodString;
+  findOther(tx: Tx, userId: string, name: string, exceptId?: string): Promise<unknown>;
+  count(tx: Tx, userId: string): Promise<number>;
+  create(tx: Tx, userId: string, name: string): Promise<unknown>;
+  rename(tx: Tx, userId: string, id: string, name: string): Promise<number>;
+};
+
+// Names are unique per person ignoring case ("Work" and "work" are the same type).
+const sameName = (name: string, exceptId?: string) => ({
+  name: { equals: name, mode: "insensitive" as const },
+  ...(exceptId ? { NOT: { id: exceptId } } : {}),
+});
+
+const TYPE_KIND: NamedKind = {
+  noun: "type",
+  cap: MAX_TASK_TYPES,
+  schema: typeNameSchema,
+  findOther: (tx, userId, name, exceptId) => tx.taskType.findFirst({ where: { userId, ...sameName(name, exceptId) } }),
+  count: (tx, userId) => tx.taskType.count({ where: { userId } }),
+  create: (tx, userId, name) => tx.taskType.create({ data: { userId, name } }),
+  rename: async (tx, userId, id, name) => (await tx.taskType.updateMany({ where: { id, userId }, data: { name } })).count,
+};
+
+const TAG_KIND: NamedKind = {
+  noun: "tag",
+  cap: MAX_TASK_TAGS,
+  schema: tagNameSchema,
+  findOther: (tx, userId, name, exceptId) => tx.taskTag.findFirst({ where: { userId, ...sameName(name, exceptId) } }),
+  count: (tx, userId) => tx.taskTag.count({ where: { userId } }),
+  create: (tx, userId, name) => tx.taskTag.create({ data: { userId, name } }),
+  rename: async (tx, userId, id, name) => (await tx.taskTag.updateMany({ where: { id, userId }, data: { name } })).count,
+};
+
+const duplicate = (kind: NamedKind, name: string) => `You already have a ${kind.noun} called “${name}”.`;
+
+async function createNamed(kind: NamedKind, input: unknown): Promise<Result> {
+  const userId = await currentUserId();
+  if (!userId) return { error: `You must be signed in to add a ${kind.noun}.` };
+
+  const parsed = z.object({ name: kind.schema }).safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? `Invalid ${kind.noun}.` };
+  const { name } = parsed.data;
+
+  const result = await writeAsUser(`create ${kind.noun}`, userId, async (tx) => {
+    if (await kind.findOther(tx, userId, name)) throw new UserError(duplicate(kind, name));
+    if ((await kind.count(tx, userId)) >= kind.cap) {
+      throw new UserError(`You can have at most ${kind.cap} ${kind.noun}s.`);
+    }
+    await kind.create(tx, userId, name);
+  });
+  return "error" in result ? result : undefined;
+}
+
+async function renameNamed(kind: NamedKind, id: string, input: unknown): Promise<Result> {
+  const userId = await currentUserId();
+  if (!userId) return { error: `You must be signed in to edit a ${kind.noun}.` };
+
+  const parsed = z.object({ name: kind.schema }).safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? `Invalid ${kind.noun}.` };
+  const { name } = parsed.data;
+
+  const result = await writeAsUser(`rename ${kind.noun}`, userId, async (tx) => {
+    // Another one with this name is a clash; this one under a different case ("work" -> "Work") is not.
+    if (await kind.findOther(tx, userId, name, id)) throw new UserError(duplicate(kind, name));
+    if ((await kind.rename(tx, userId, id, name)) === 0) {
+      throw new UserError(`${kind.noun === "type" ? "Type" : "Tag"} not found.`);
+    }
+  });
+  return "error" in result ? result : undefined;
+}
+
+/** Add a type of your own, without needing a task to put it on. */
+export const createTaskType = async (input: unknown): Promise<Result> => createNamed(TYPE_KIND, input);
+/** Change a type's name; every task that has it shows the new name. */
+export const renameTaskType = async (id: string, input: unknown): Promise<Result> =>
+  renameNamed(TYPE_KIND, id, input);
+/** Add a tag of your own, without needing a task to put it on. */
+export const createTaskTag = async (input: unknown): Promise<Result> => createNamed(TAG_KIND, input);
+/** Change a tag's name; every task that has it shows the new name. */
+export const renameTaskTag = async (id: string, input: unknown): Promise<Result> =>
+  renameNamed(TAG_KIND, id, input);
 
 /** Delete a type; tasks that used it keep existing, just uncategorised. */
 export async function deleteTaskType(id: string): Promise<Result> {

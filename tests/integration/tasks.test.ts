@@ -4,11 +4,15 @@ import { listReminders } from "@/components/reminders/actions";
 import {
   addTaskLink,
   createTask,
+  createTaskTag,
+  createTaskType,
   deleteTask,
   deleteTaskTag,
   deleteTaskType,
   loadTasks,
   removeTaskLink,
+  renameTaskTag,
+  renameTaskType,
   saveTaskLabels,
   setTaskDone,
   updateTask,
@@ -18,12 +22,14 @@ import { DEFAULT_LAYOUTS, normalizeDashboardLayouts, parseDashboardLayouts, WIDG
 import { MAX_PENDING_REMINDERS } from "@/lib/schema/reminder";
 import {
   DEFAULT_TASK_LABELS,
+  LEVEL_COUNT,
   MAX_LINKS_PER_TASK,
   REMINDER_PRESETS,
   reminderChoiceFor,
   reminderFromPreset,
   MAX_SUBTASKS,
   MAX_TASKS,
+  MAX_TASK_TAGS,
   MAX_TASK_TYPES,
   dedupeNames,
   isBlocked,
@@ -137,10 +143,30 @@ describe("ranking", () => {
 });
 
 describe("labels and tag names", () => {
-  it("falls back to the usual names when nothing valid is stored", () => {
+  it("falls back to the usual labels when nothing valid is stored", () => {
     expect(normalizeTaskLabels(null)).toEqual(DEFAULT_TASK_LABELS);
     expect(normalizeTaskLabels({ priority: ["a"], urgency: [] })).toEqual(DEFAULT_TASK_LABELS);
-    expect(DEFAULT_TASK_LABELS.priority).toEqual(["Low", "Medium", "High"]);
+  });
+
+  it("has four levels each: Low, Medium, High and a new top level", () => {
+    expect(DEFAULT_TASK_LABELS.priority).toEqual(["Low", "Medium", "High", "Maximum"]);
+    expect(DEFAULT_TASK_LABELS.urgency).toEqual(["Low", "Medium", "High", "Urgent"]);
+    expect(LEVEL_COUNT).toBe(4);
+  });
+
+  it("checks each scale on its own, so one bad scale keeps the other's labels", () => {
+    const mine = ["a", "b", "c", "d"];
+    expect(normalizeTaskLabels({ priority: mine, urgency: ["only", "three", "names"] })).toEqual({
+      priority: mine,
+      urgency: DEFAULT_TASK_LABELS.urgency,
+    });
+    expect(normalizeTaskLabels({ priority: ["x", "x", "y", "z"], urgency: mine })).toEqual({
+      priority: DEFAULT_TASK_LABELS.priority, // duplicate labels: not valid
+      urgency: mine,
+    });
+    for (const junk of [undefined, 5, "text", [], [1, 2]]) {
+      expect(normalizeTaskLabels(junk)).toEqual(DEFAULT_TASK_LABELS);
+    }
   });
 
   it("dedupes tag names ignoring case, keeping the first spelling", () => {
@@ -218,6 +244,14 @@ describe("createTask", () => {
     });
   });
 
+  it("accepts every level of both scales, up to the new top ones", async () => {
+    await signInAs("ivy");
+    for (let level = 0; level < LEVEL_COUNT; level++) {
+      const id = await make({ title: `level ${level}`, priority: level, urgency: level });
+      expect(await find(id)).toMatchObject({ priority: level, urgency: level });
+    }
+  });
+
   it("stores the deadline, ranking, type, tags and notes", async () => {
     await signInAs("ivy");
     const due = inFuture(48 * HOUR);
@@ -258,7 +292,8 @@ describe("createTask", () => {
 
   it.each([
     [{ title: " " }, "Title is required"],
-    [{ title: "x", priority: 3 }, undefined],
+    [{ title: "x", priority: 4 }, undefined], // one past the top level
+    [{ title: "x", urgency: 4 }, undefined],
     [{ title: "x", urgency: -1 }, undefined],
     [{ title: "x", dueAt: "not a date" }, "Invalid date/time"],
     [{ title: "x", reminderAt: new Date(Date.now() - HOUR).toISOString() }, "Reminder time must be in the future"],
@@ -598,40 +633,70 @@ describe("task links", () => {
   });
 });
 
-describe("renaming priority and urgency levels", () => {
-  it("defaults to the usual names", async () => {
+describe("labelling the priority and urgency levels", () => {
+  it("defaults to the usual labels", async () => {
     await signInAs("ivy");
     expect((await loadTasks()).labels).toEqual(DEFAULT_TASK_LABELS);
   });
 
-  it("saves custom names for the caller only, leaving tasks untouched", async () => {
+  it("saves custom labels for the caller only, leaving tasks untouched", async () => {
     await signInAs("ivy");
-    const id = await make({ title: "x", priority: 2 });
-    const custom = { priority: ["Meh", "Okay", "Big deal"], urgency: ["Whenever", "This week", "Now"] };
+    const id = await make({ title: "x", priority: 3, urgency: 3 });
+    const custom = {
+      priority: ["Meh", "Okay", "Big deal", "Drop everything"],
+      urgency: ["Whenever", "This week", "Tomorrow", "Now"],
+    };
 
     expect(await saveTaskLabels(custom)).toBeUndefined();
     expect((await loadTasks()).labels).toEqual(custom);
-    expect((await find(id)).priority).toBe(2); // the level is stored, not its name
+    const task = await find(id);
+    expect([task.priority, task.urgency]).toEqual([3, 3]); // the level is stored, not its label
 
     await signInAs("max");
     expect((await loadTasks()).labels).toEqual(DEFAULT_TASK_LABELS);
   });
 
-  it("rejects empty, duplicate, overlong or wrongly-sized names", async () => {
+  it("changes one scale's labels and leaves the other's alone", async () => {
     await signInAs("ivy");
-    const ok = ["A", "B", "C"];
-    expect(await saveTaskLabels({ priority: ["A", " ", "C"], urgency: ok })).toBeTruthy();
-    expect(await saveTaskLabels({ priority: ["A", "a", "C"], urgency: ok })).toEqual({
-      error: "Each level needs a different name",
+    const newPriority = ["P1", "P2", "P3", "P4"];
+    const newUrgency = ["U1", "U2", "U3", "U4"];
+
+    expect(await saveTaskLabels({ priority: newPriority })).toBeUndefined();
+    expect((await loadTasks()).labels).toEqual({ priority: newPriority, urgency: DEFAULT_TASK_LABELS.urgency });
+
+    expect(await saveTaskLabels({ urgency: newUrgency })).toBeUndefined();
+    expect((await loadTasks()).labels).toEqual({ priority: newPriority, urgency: newUrgency });
+  });
+
+  it("does not lose labels saved at the same moment as the other scale's", async () => {
+    await signInAs("ivy");
+    const priority = ["P1", "P2", "P3", "P4"];
+    const urgency = ["U1", "U2", "U3", "U4"];
+
+    await Promise.all([saveTaskLabels({ priority }), saveTaskLabels({ urgency })]);
+
+    expect((await loadTasks()).labels).toEqual({ priority, urgency });
+  });
+
+  it("rejects empty, duplicate, overlong or wrongly-sized labels", async () => {
+    await signInAs("ivy");
+    const ok = ["A", "B", "C", "D"];
+    expect(await saveTaskLabels({ priority: ["A", " ", "C", "D"] })).toBeTruthy();
+    expect(await saveTaskLabels({ priority: ["A", "a", "C", "D"] })).toEqual({
+      error: "Each level needs a different label",
     });
-    expect(await saveTaskLabels({ priority: ok, urgency: ["x".repeat(25), "B", "C"] })).toBeTruthy();
-    expect(await saveTaskLabels({ priority: ["A", "B"], urgency: ok })).toBeTruthy();
-    expect((await loadTasks()).labels).toEqual(DEFAULT_TASK_LABELS);
+    expect(await saveTaskLabels({ urgency: ["x".repeat(25), "B", "C", "D"] })).toBeTruthy();
+    expect(await saveTaskLabels({ priority: ["A", "B", "C"] })).toBeTruthy(); // one too few
+    expect(await saveTaskLabels({ urgency: [...ok, "E"] })).toBeTruthy(); // one too many
+    expect(await saveTaskLabels({})).toEqual({ error: "Nothing to change" });
+    expect(await saveTaskLabels({ colour: ok })).toBeTruthy(); // not a scale
+    expect(await saveTaskLabels({ priority: ok, urgency: ["A", "a", "C", "D"] })).toBeTruthy(); // one bad scale rejects all
+    expect((await loadTasks()).labels).toEqual(DEFAULT_TASK_LABELS); // nothing was saved
   });
 
   it("needs a session", async () => {
     setCookieHeader("");
-    expect(await saveTaskLabels(DEFAULT_TASK_LABELS)).toEqual({ error: "You must be signed in to rename levels." });
+    expect(await saveTaskLabels(DEFAULT_TASK_LABELS)).toEqual({ error: "You must be signed in to change level labels." });
   });
 });
 
@@ -665,6 +730,193 @@ describe("managing types and tags", () => {
     expect(await deleteTaskTag(tags[0]!.id)).toEqual({ error: "Tag not found." });
     switchTo("ivy");
     expect((await loadTasks()).types).toHaveLength(1);
+  });
+});
+
+describe("managing types and tags on their own", () => {
+  const typeNames = async () => (await loadTasks()).types.map((t) => t.name);
+  const tagNames = async () => (await loadTasks()).tags.map((t) => t.name);
+
+  it("adds a type and a tag without any task to put them on", async () => {
+    await signInAs("ivy");
+
+    expect(await createTaskType({ name: "  Errands " })).toBeUndefined();
+    expect(await createTaskTag({ name: "deep-focus" })).toBeUndefined();
+
+    const data = await loadTasks();
+    expect(data.tasks).toEqual([]);
+    expect(data.types.map((t) => t.name)).toEqual(["Errands"]);
+    expect(data.tags.map((t) => t.name)).toEqual(["deep-focus"]);
+  });
+
+  it("is the same type a task gets when it names one later, whatever the case", async () => {
+    await signInAs("ivy");
+    await createTaskType({ name: "Work" });
+    await createTaskTag({ name: "urgent" });
+
+    const id = await make({ title: "t", type: "work", tags: ["URGENT"] });
+
+    expect(await typeNames()).toEqual(["Work"]); // not duplicated
+    expect(await tagNames()).toEqual(["urgent"]);
+    const task = await find(id);
+    expect(task.type?.name).toBe("Work");
+    expect(task.tags.map((t) => t.name)).toEqual(["urgent"]);
+  });
+
+  it("refuses a second one that differs only by case, and keeps the first", async () => {
+    await signInAs("ivy");
+    await createTaskType({ name: "Work" });
+    await createTaskTag({ name: "Home" });
+
+    expect(await createTaskType({ name: "work" })).toEqual({ error: "You already have a type called “work”." });
+    expect(await createTaskType({ name: " WORK " })).toEqual({ error: "You already have a type called “WORK”." });
+    expect(await createTaskTag({ name: "home" })).toEqual({ error: "You already have a tag called “home”." });
+    expect(await typeNames()).toEqual(["Work"]);
+    expect(await tagNames()).toEqual(["Home"]);
+  });
+
+  it("keeps types and tags apart: the same word can be both", async () => {
+    await signInAs("ivy");
+    expect(await createTaskType({ name: "Home" })).toBeUndefined();
+    expect(await createTaskTag({ name: "Home" })).toBeUndefined();
+  });
+
+  it("lets two people each have a type with the same name", async () => {
+    await signInAs("ivy");
+    await createTaskType({ name: "Work" });
+    await signInAs("max");
+    expect(await createTaskType({ name: "Work" })).toBeUndefined();
+    expect(await typeNames()).toEqual(["Work"]);
+    switchTo("ivy");
+    expect(await typeNames()).toEqual(["Work"]);
+  });
+
+  it.each([
+    ["type", createTaskType, { name: "" }, "Enter a type"],
+    ["type", createTaskType, { name: "   " }, "Enter a type"],
+    ["type", createTaskType, { name: "x".repeat(41) }, "Keep types to 40 characters"],
+    ["tag", createTaskTag, { name: "" }, "Enter a tag"],
+    ["tag", createTaskTag, { name: "x".repeat(31) }, "Keep tags to 30 characters"],
+  ])("rejects an invalid %s (%j)", async (_kind, action, input, message) => {
+    await signInAs("ivy");
+    expect(await action(input)).toEqual({ error: message });
+    expect((await loadTasks()).types).toEqual([]);
+    expect((await loadTasks()).tags).toEqual([]);
+  });
+
+  it.each([[{}], [null], ["Work"], [{ name: 5 }]])("rejects malformed input %j", async (input) => {
+    await signInAs("ivy");
+    expect(await createTaskType(input)).toHaveProperty("error");
+    expect(await createTaskTag(input)).toHaveProperty("error");
+  });
+
+  it("stops at the limit for types and for tags", async () => {
+    const user = await signInAs("ivy");
+    await prisma.taskType.createMany({
+      data: Array.from({ length: MAX_TASK_TYPES }, (_, i) => ({ userId: user.id, name: `type-${i}` })),
+    });
+    await prisma.taskTag.createMany({
+      data: Array.from({ length: MAX_TASK_TAGS }, (_, i) => ({ userId: user.id, name: `tag-${i}` })),
+    });
+
+    expect(await createTaskType({ name: "one too many" })).toEqual({
+      error: `You can have at most ${MAX_TASK_TYPES} types.`,
+    });
+    expect(await createTaskTag({ name: "one too many" })).toEqual({
+      error: `You can have at most ${MAX_TASK_TAGS} tags.`,
+    });
+  });
+
+  it("makes only one when the same new type is added many times at once", async () => {
+    const user = await signInAs("ivy");
+    const results = await Promise.all(Array.from({ length: 10 }, () => createTaskType({ name: "Work" })));
+
+    expect(results.filter((r) => r === undefined)).toHaveLength(1);
+    expect(results.filter((r) => r && "error" in r)).toHaveLength(9);
+    expect(await prisma.taskType.count({ where: { userId: user.id } })).toBe(1);
+  });
+
+  it("renames a type, and every task that has it shows the new name", async () => {
+    await signInAs("ivy");
+    const id = await make({ title: "t", type: "Wrk", tags: ["urgnt"] });
+    const { types, tags } = await loadTasks();
+
+    expect(await renameTaskType(types[0]!.id, { name: " Work " })).toBeUndefined();
+    expect(await renameTaskTag(tags[0]!.id, { name: "urgent" })).toBeUndefined();
+
+    const task = await find(id);
+    expect(task.type).toEqual({ id: types[0]!.id, name: "Work" }); // same type, new name
+    expect(task.tags).toEqual([{ id: tags[0]!.id, name: "urgent" }]);
+  });
+
+  it("allows changing only the case of a name, or saving it unchanged", async () => {
+    await signInAs("ivy");
+    await createTaskType({ name: "work" });
+    const [type] = (await loadTasks()).types;
+
+    expect(await renameTaskType(type!.id, { name: "Work" })).toBeUndefined();
+    expect(await typeNames()).toEqual(["Work"]);
+    expect(await renameTaskType(type!.id, { name: "Work" })).toBeUndefined();
+  });
+
+  it("refuses to rename onto another one that already has that name", async () => {
+    await signInAs("ivy");
+    await createTaskType({ name: "Work" });
+    await createTaskType({ name: "Home" });
+    await createTaskTag({ name: "a" });
+    await createTaskTag({ name: "b" });
+    const { types, tags } = await loadTasks();
+    const home = types.find((t) => t.name === "Home")!;
+    const b = tags.find((t) => t.name === "b")!;
+
+    expect(await renameTaskType(home.id, { name: "work" })).toEqual({ error: "You already have a type called “work”." });
+    expect(await renameTaskTag(b.id, { name: "A" })).toEqual({ error: "You already have a tag called “A”." });
+    expect((await typeNames()).sort()).toEqual(["Home", "Work"]);
+    expect((await tagNames()).sort()).toEqual(["a", "b"]);
+  });
+
+  it("validates a rename like a new one", async () => {
+    await signInAs("ivy");
+    await createTaskType({ name: "Work" });
+    await createTaskTag({ name: "a" });
+    const { types, tags } = await loadTasks();
+
+    expect(await renameTaskType(types[0]!.id, { name: " " })).toEqual({ error: "Enter a type" });
+    expect(await renameTaskTag(tags[0]!.id, { name: "x".repeat(31) })).toEqual({ error: "Keep tags to 30 characters" });
+    expect(await renameTaskType(types[0]!.id, null)).toHaveProperty("error");
+    expect(await typeNames()).toEqual(["Work"]);
+  });
+
+  it("cannot rename someone else's, or one that doesn't exist", async () => {
+    await signInAs("ivy");
+    await createTaskType({ name: "Work" });
+    await createTaskTag({ name: "a" });
+    const { types, tags } = await loadTasks();
+    await signInAs("max");
+
+    expect(await renameTaskType(types[0]!.id, { name: "Hijacked" })).toEqual({ error: "Type not found." });
+    expect(await renameTaskTag(tags[0]!.id, { name: "Hijacked" })).toEqual({ error: "Tag not found." });
+    expect(await renameTaskType("nope", { name: "x" })).toEqual({ error: "Type not found." });
+    switchTo("ivy");
+    expect(await typeNames()).toEqual(["Work"]);
+    expect(await tagNames()).toEqual(["a"]);
+  });
+
+  it("needs a session for all four", async () => {
+    setCookieHeader("");
+    expect(await createTaskType({ name: "x" })).toEqual({ error: "You must be signed in to add a type." });
+    expect(await createTaskTag({ name: "x" })).toEqual({ error: "You must be signed in to add a tag." });
+    expect(await renameTaskType("id", { name: "x" })).toEqual({ error: "You must be signed in to edit a type." });
+    expect(await renameTaskTag("id", { name: "x" })).toEqual({ error: "You must be signed in to edit a tag." });
+  });
+
+  it("can delete one that never had a task", async () => {
+    await signInAs("ivy");
+    await createTaskType({ name: "Unused" });
+    const [type] = (await loadTasks()).types;
+
+    expect(await deleteTaskType(type!.id)).toBeUndefined();
+    expect(await typeNames()).toEqual([]);
   });
 });
 

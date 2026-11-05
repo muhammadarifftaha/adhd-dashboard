@@ -3,34 +3,50 @@ import * as z from "zod";
 // ── Levels ──────────────────────────────────────────────────────────────────
 // Priority ("how much does this matter") and urgency ("how soon does it need
 // doing") are stored as level numbers, 0 = lowest. What each level is *called* is
-// per-user (UserSettings.taskLabels), so renaming never touches task rows.
-export const LEVEL_COUNT = 3;
+// per-user (UserSettings.taskLabels), so changing a label never touches task rows.
+export const LEVEL_COUNT = 4;
 export const DEFAULT_LEVEL = 1;
 
 export type TaskLabels = { priority: string[]; urgency: string[] };
 
 export const DEFAULT_TASK_LABELS: TaskLabels = {
-  priority: ["Low", "Medium", "High"],
-  urgency: ["Not urgent", "Soon", "Urgent"],
+  priority: ["Low", "Medium", "High", "Maximum"],
+  urgency: ["Low", "Medium", "High", "Urgent"],
 };
 
-const labelName = z.string().trim().min(1, "Names can't be empty").max(24, "Keep names to 24 characters");
+const labelName = z.string().trim().min(1, "Labels can't be empty").max(24, "Keep labels to 24 characters");
 
-// One scale: exactly LEVEL_COUNT names, no two the same (they'd be indistinguishable).
+// One scale: exactly LEVEL_COUNT labels, no two the same (they'd be indistinguishable).
 const scale = z
   .array(labelName)
   .length(LEVEL_COUNT)
   .refine(
     (names) => new Set(names.map((n) => n.toLowerCase())).size === names.length,
-    "Each level needs a different name",
+    "Each level needs a different label",
   );
 
-export const taskLabelsSchema = z.object({ priority: scale, urgency: scale });
+/** The labels of one scale: what the label forms validate before saving. */
+export const labelScaleSchema = scale;
 
-/** Stored labels, or the defaults when nothing valid is stored. */
+export const taskLabelsSchema = z.object({ priority: scale, urgency: scale });
+/** Change the labels of one scale or both; the one not mentioned keeps its labels. */
+export const taskLabelsUpdateSchema = taskLabelsSchema
+  .partial()
+  .strict()
+  .refine((update) => update.priority !== undefined || update.urgency !== undefined, "Nothing to change");
+
+/**
+ * Stored labels, with the defaults standing in for anything missing or invalid. Each
+ * scale is checked on its own, so one bad scale doesn't throw away the other's labels.
+ */
 export function normalizeTaskLabels(raw: unknown): TaskLabels {
-  const parsed = taskLabelsSchema.safeParse(raw);
-  return parsed.success ? parsed.data : DEFAULT_TASK_LABELS;
+  const stored = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const priority = scale.safeParse(stored.priority);
+  const urgency = scale.safeParse(stored.urgency);
+  return {
+    priority: priority.success ? priority.data : DEFAULT_TASK_LABELS.priority,
+    urgency: urgency.success ? urgency.data : DEFAULT_TASK_LABELS.urgency,
+  };
 }
 
 // ── Limits (so one user can't grow rows without bound) ──────────────────────
@@ -51,6 +67,21 @@ const isoInstant = z
 
 const level = z.number().int().min(0).max(LEVEL_COUNT - 1);
 
+// What a type or tag may be called. Shared by the forms that add and edit them, the
+// task form, and the server, so they all agree.
+export const TYPE_NAME_MAX = 40;
+export const TAG_NAME_MAX = 30;
+export const typeNameSchema = z
+  .string()
+  .trim()
+  .min(1, "Enter a type")
+  .max(TYPE_NAME_MAX, `Keep types to ${TYPE_NAME_MAX} characters`);
+export const tagNameSchema = z
+  .string()
+  .trim()
+  .min(1, "Enter a tag")
+  .max(TAG_NAME_MAX, `Keep tags to ${TAG_NAME_MAX} characters`);
+
 /** Drop repeats that differ only by case, keeping the first spelling. */
 export function dedupeNames(names: string[]): string[] {
   const seen = new Set<string>();
@@ -69,10 +100,11 @@ export const taskFieldsSchema = z.object({
   dueAt: isoInstant.nullable().optional(),
   priority: level.default(DEFAULT_LEVEL),
   urgency: level.default(DEFAULT_LEVEL),
-  // Types and tags are created on first use, by name.
-  type: z.string().trim().min(1).max(40).nullable().optional(),
+  // A type or tag named here is created if it doesn't exist yet (they can also be
+  // managed on their own, in Preferences).
+  type: typeNameSchema.nullable().optional(),
   tags: z
-    .array(z.string().trim().min(1).max(30))
+    .array(tagNameSchema)
     .max(MAX_TAGS_PER_TASK)
     .default([])
     .transform(dedupeNames),
