@@ -19,6 +19,20 @@ finishing) tasks rewarding.
   completes after a code is verified, so a half-finished setup can't lock you out.
 - **First-run admin setup** — role-based access via the admin plugin; the first account
   is provisioned through a guided setup flow (or the `prisma db seed` script).
+- **Preferences** — opens as a modal over the dashboard (profile menu → App Preferences, or
+  the settings link in a widget's header, which opens that widget's section). It covers 80% of
+  the screen, with navigation on the left and the selected section on the right. Closing it, or
+  moving to another section, asks before discarding unsaved changes. Opening `/preferences`
+  directly (a typed address, a refresh) shows the same content as a full page. Every section is
+  a stack of titled areas:
+  - **General** — theme (system, light or dark), a 12-hour or 24-hour clock for the calendar and
+    Today view, and resetting the dashboard layout.
+  - **Tasks** — the labels of the four priority and four urgency levels (with a "Revert to
+    default" for each), and adding, editing and deleting your types and tags.
+  - **Calendar** — the first day of the week (Monday, Sunday or Saturday) and how long a new event
+    lasts by default.
+  - **Today** — how finely the day view's time grid snaps clicks (5, 10, 15 or 30 minutes).
+  - **Reminders** — turn web push and desktop alerts on or off for the current device.
 - **Account settings** — change email (with re-verification), username, and password,
   and toggle 2FA — all from the profile dropdown.
 - **Profile** — editable display name and avatar, uploaded to self-hosted S3-compatible (Garage) object
@@ -26,12 +40,13 @@ finishing) tasks rewarding.
 - **Widget dashboard** — a drag-and-resize grid of widgets that you can lock in place.
 - **Calendar** — a "today" view with a 24-hour grid, all-day events and a now-line.
 - **Tasks** — a to-do list with an optional deadline and an optional reminder.
-  - **Rank by urgency and priority**, each with the usual three levels (Low/Medium/High
-    and Not urgent/Soon/Urgent). You can rename every level; renaming changes only what
-    you see. Sort by a smart rank (urgency, then priority, then deadline), deadline,
-    priority, urgency or newest.
-  - **Types** (one per task, you define them) and **tags** (several per task), both
-    created as you type and filterable.
+  - **Rank by urgency and priority**, each with four levels (priority: Low, Medium, High,
+    Maximum; urgency: Low, Medium, High, Urgent). You can change the label of every level
+    in Preferences; that only changes what you see. Sort by a smart rank (urgency, then
+    priority, then deadline), deadline, priority, urgency or newest.
+  - **Types** (one per task) and **tags** (several per task), both yours to define and
+    filterable. Add, edit and delete them in Preferences, with no task needed; a task's
+    own form can still make one on the spot.
   - **Subtasks**, one level deep. Completing a parent completes its open subtasks.
   - **Links** between tasks: "blocks / is blocked by" (blocked tasks are flagged, and
     circular blocking is refused) or "related to".
