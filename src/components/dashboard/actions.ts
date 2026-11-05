@@ -47,3 +47,30 @@ export async function saveDashboardLayout(
 
   return undefined;
 }
+
+/**
+ * Put the current user's dashboard back to the default arrangement. Only the saved
+ * layout is cleared; the rest of their settings are left alone. (A user who never
+ * rearranged anything has no settings row, and there is nothing to reset.)
+ */
+export async function resetDashboardLayout(): Promise<{ error: string } | undefined> {
+  const log = logger.child({ function: "resetDashboardLayout", module: "dashboard" });
+
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session) {
+    return { error: "You must be signed in to reset your dashboard." };
+  }
+
+  const userId = session.user.id;
+  try {
+    await prisma.userSettings.updateMany({
+      where: { id: userId },
+      data: { dashboardLayout: Prisma.DbNull },
+    });
+  } catch (error) {
+    log.error({ error, userId }, "Failed to reset dashboard layout");
+    return { error: "Could not reset your dashboard layout." };
+  }
+
+  return undefined;
+}
