@@ -130,4 +130,53 @@ test.describe("web push", () => {
     await expect(sheet.getByText("Get alerts even when this tab is closed.")).toBeVisible();
     await expect.poll(() => countPushSubscriptions(member.email)).toBe(0);
   });
+
+  test.describe("on an iPhone", () => {
+    test.use({
+      userAgent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
+    });
+
+    // iOS Safari in a normal tab exposes neither PushManager nor Notification;
+    // only an app installed to the Home Screen does.
+    const hideTabOnlyApis = (page: Page, installed: boolean) =>
+      page.addInitScript((isInstalled) => {
+        const w = window as unknown as Record<string, unknown>;
+        if (!isInstalled) {
+          delete w.PushManager;
+          delete w.Notification;
+        } else {
+          // Headless Chromium reports permission "denied"; an installed app that
+          // hasn't been asked yet reports "default", which is what we want to see.
+          w.Notification = class {
+            static permission = "default";
+            static requestPermission = async () => "granted";
+          };
+        }
+        Object.defineProperty(navigator, "standalone", { value: isInstalled, configurable: true });
+      }, installed);
+
+    test("in a Safari tab, tells the user to add the app to the Home Screen", async ({ page }) => {
+      await hideTabOnlyApis(page, false);
+      await signIn(page);
+      await page.getByRole("button", { name: "Notifications", exact: true }).click();
+      const sheet = page.getByRole("dialog", { name: "Notifications" });
+
+      await expect(sheet.getByText(/Add to Home Screen/)).toBeVisible({ timeout: 30_000 });
+      // There is nothing to enable yet, so no enable button is offered.
+      await expect(sheet.getByRole("button", { name: "Enable" })).toHaveCount(0);
+    });
+
+    test("once installed (running standalone), the hint is gone", async ({ page }) => {
+      await hideTabOnlyApis(page, true);
+      await signIn(page);
+      await page.getByRole("button", { name: "Notifications", exact: true }).click();
+      const sheet = page.getByRole("dialog", { name: "Notifications" });
+
+      await expect(sheet.getByText("Get alerts even when this tab is closed.")).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(sheet.getByText(/Add to Home Screen/)).toHaveCount(0);
+    });
+  });
 });

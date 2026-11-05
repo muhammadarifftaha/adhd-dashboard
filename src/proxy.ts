@@ -52,7 +52,9 @@ export const config = {
     // and all shipped static asset extensions so auth/redirect gating never blocks
     // assets and never pays the per-request DB/auth cost for them. `sw.js` (the
     // web-push service worker) must never be redirected: browsers refuse to
-    // register a service worker script that sits behind a redirect.
-    "/((?!api|_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|sw\\.js$|.*\\.(?:png|jpg|jpeg|gif|webp|svg|ico)$).*)",
+    // register a service worker script that sits behind a redirect. Likewise
+    // `manifest.webmanifest`: browsers fetch it WITHOUT cookies, so gating it
+    // would redirect it to sign-in and break installing the app for everyone.
+    "/((?!api|_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|sw\\.js$|manifest\\.webmanifest$|.*\\.(?:png|jpg|jpeg|gif|webp|svg|ico)$).*)",
   ],
 };

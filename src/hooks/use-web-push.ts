@@ -30,6 +30,18 @@ const noopSubscribe = () => () => {};
 const supportsPush = () =>
   "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
+// iPhone/iPad Safari only exposes web push to an app that was added to the Home
+// Screen; in a normal tab there's no PushManager at all. So on iOS, outside an
+// installed app, the useful thing to show is how to install it. (iPadOS reports a
+// Mac user agent, so it's recognised by touch support.)
+const isIos = () =>
+  /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const isInstalledApp = () =>
+  window.matchMedia("(display-mode: standalone)").matches ||
+  (navigator as Navigator & { standalone?: boolean }).standalone === true;
+const needsInstallToPush = () => isIos() && !isInstalledApp();
+
 /** base64url (the VAPID public key) to the bytes `PushManager.subscribe` wants. */
 function decodeKey(base64url: string): Uint8Array<ArrayBuffer> {
   const base64 = base64url.replace(/-/g, "+").replace(/_/g, "/");
@@ -54,6 +66,7 @@ type Options = {
 
 export function useWebPush({ onOpenNotifications }: Options = {}) {
   const supported = useSyncExternalStore(noopSubscribe, supportsPush, () => false);
+  const needsInstall = useSyncExternalStore(noopSubscribe, needsInstallToPush, () => false);
   const permission = useSyncExternalStore(subscribePermission, getPermission, getServerPermission);
 
   const [config, setConfig] = useState<PushConfig>({ enabled: false, publicKey: null });
@@ -190,6 +203,8 @@ export function useWebPush({ onOpenNotifications }: Options = {}) {
   return {
     /** Server has push configured AND this browser can do it. */
     available: supported && config.enabled,
+    /** On iOS outside an installed app: push is possible, but only after "Add to Home Screen". */
+    needsInstall: needsInstall && config.enabled,
     subscribed,
     busy,
     error,

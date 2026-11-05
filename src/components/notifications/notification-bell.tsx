@@ -8,6 +8,7 @@ import {
   BellRingIcon,
   CheckCheckIcon,
   Loader2Icon,
+  ShareIcon,
   Trash2Icon,
 } from "lucide-react";
 
@@ -123,6 +124,15 @@ export default function NotificationBell() {
             </>
           ) : (
             <>
+              {push.needsInstall && (
+                <div className="mx-4 mt-3 flex items-start gap-3 rounded-lg border bg-muted/40 p-3">
+                  <ShareIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <p className="text-xs text-muted-foreground">
+                    To get push alerts on iPhone or iPad, tap <strong>Share</strong>, choose{" "}
+                    <strong>Add to Home Screen</strong>, then open the app from your Home Screen.
+                  </p>
+                </div>
+              )}
               {permission === "default" && (
                 <div className="mx-4 mt-3 flex items-center gap-3 rounded-lg border bg-muted/40 p-3">
                   <BellRingIcon className="size-4 shrink-0 text-muted-foreground" />
