@@ -40,6 +40,9 @@ model User {
   twoFactor         TwoFactor[]
   events            Event[]
   reminders         Reminder[]
+  tasks             Task[]
+  taskTypes         TaskType[]
+  taskTags          TaskTag[]
   notifications     Notification[]
   pushSubscriptions PushSubscription[]
 
@@ -119,6 +122,9 @@ model UserSettings {
   // shaped as { [breakpoint]: LayoutItem[] }. Validated on write (see
   // lib/schema/dashboard.ts); null until the user first rearranges a card.
   dashboardLayout Json?
+  // Custom names for the task priority/urgency levels, { priority: string[], urgency:
+  // string[] }. Validated on write (see lib/schema/task.ts); null = the defaults.
+  taskLabels      Json?
   // add more typed preference columns here as you need them
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -183,6 +189,10 @@ model Reminder {
   status      String    @default("PENDING") // PENDING | SENDING | SENT | CANCELLED | FAILED
   attempts    Int       @default(0) // delivery attempts made so far
   deliveredAt DateTime?
+  // Set when this reminder belongs to a task's optional reminder. Those are managed
+  // from the task (and hidden from the Reminders widget); deleting the task deletes it.
+  taskId      String?   @unique
+  task        Task?     @relation(fields: [taskId], references: [id], onDelete: Cascade)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -226,4 +236,79 @@ model PushSubscription {
 
   @@index([userId])
   @@map("push_subscription")
+}
+
+// A to-do item. Priority and urgency are stored as level numbers (0 = lowest); the
+// display names are per-user (UserSettings.taskLabels), so renaming never touches rows.
+// Subtasks are one level deep: a task with a parentId can't have children of its own
+// (enforced in the actions, not the database).
+model Task {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title       String
+  notes       String?
+  completedAt DateTime? // null = open
+  dueAt       DateTime? // optional deadline, an absolute instant
+  priority    Int       @default(1)
+  urgency     Int       @default(1)
+
+  parentId String?
+  parent   Task?   @relation("Subtasks", fields: [parentId], references: [id], onDelete: Cascade)
+  subtasks Task[]  @relation("Subtasks")
+
+  typeId String?
+  type   TaskType? @relation(fields: [typeId], references: [id], onDelete: SetNull)
+  tags   TaskTag[]
+
+  reminder Reminder? // optional; see Reminder.taskId
+
+  linksFrom TaskLink[] @relation("LinkFrom")
+  linksTo   TaskLink[] @relation("LinkTo")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, completedAt])
+  @@index([parentId])
+  @@map("task")
+}
+
+// A user-defined category ("Work", "Home", ...). A task has at most one.
+model TaskType {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name   String
+  tasks  Task[]
+
+  @@unique([userId, name])
+  @@map("task_type")
+}
+
+// A user-defined tag. A task can have several.
+model TaskTag {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name   String
+  tasks  Task[]
+
+  @@unique([userId, name])
+  @@map("task_tag")
+}
+
+// A directed link between two of a user's tasks. kind = "BLOCKS" means `from` must be
+// done before `to`; "RELATED" is a plain association (stored once, shown on both).
+model TaskLink {
+  id     String @id @default(cuid())
+  fromId String
+  from   Task   @relation("LinkFrom", fields: [fromId], references: [id], onDelete: Cascade)
+  toId   String
+  to     Task   @relation("LinkTo", fields: [toId], references: [id], onDelete: Cascade)
+  kind   String // BLOCKS | RELATED
+
+  @@unique([fromId, toId])
+  @@index([toId])
+  @@map("task_link")
 }

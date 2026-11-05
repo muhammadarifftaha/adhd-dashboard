@@ -19,7 +19,8 @@ export const WIDGET_CONSTRAINTS: Record<WidgetId, { minW: number; minH: number }
   calendar: { minW: 4, minH: 5 },
   today: { minW: 3, minH: 2 },
   quickCapture: { minW: 3, minH: 2 },
-  tasks: { minW: 3, minH: 2 },
+  // Quick-add row, filter row, and at least a couple of task rows.
+  tasks: { minW: 4, minH: 5 },
   // Needs room for the add form (3 stacked controls) above at least one row.
   reminders: { minW: 3, minH: 3 },
 };
@@ -52,7 +53,7 @@ export const DEFAULT_LAYOUTS: DashboardLayouts = {
     { i: "calendar", x: 0, y: 0, w: 6, h: 6, minW: 4, minH: 5 },
     { i: "today", x: 6, y: 0, w: 6, h: 3, minW: 3, minH: 2 },
     { i: "quickCapture", x: 6, y: 3, w: 6, h: 3, minW: 3, minH: 2 },
-    { i: "tasks", x: 0, y: 6, w: 6, h: 3, minW: 3, minH: 2 },
+    { i: "tasks", x: 0, y: 6, w: 6, h: 6, minW: 4, minH: 5 },
     { i: "reminders", x: 6, y: 6, w: 6, h: 3, minW: 3, minH: 3 },
   ],
 };

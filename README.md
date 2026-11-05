@@ -6,8 +6,8 @@ a clear "what now?" view, and dopamine-positive feedback loops that make startin
 finishing) tasks rewarding.
 
 > **Status:** Pre-MVP. Authentication, account management, the widget dashboard,
-> calendar, reminders and notifications are built; the remaining feature modules
-> (tasks, habits, gamification) are next. Expect breaking changes.
+> calendar, tasks, reminders and notifications are built; the remaining feature modules
+> (habits, gamification) are next. Expect breaking changes.
 
 ## Features
 
@@ -25,6 +25,17 @@ finishing) tasks rewarding.
   storage, with auto-generated initials as a fallback.
 - **Widget dashboard** — a drag-and-resize grid of widgets that you can lock in place.
 - **Calendar** — a "today" view with a 24-hour grid, all-day events and a now-line.
+- **Tasks** — a to-do list with an optional deadline and an optional reminder.
+  - **Rank by urgency and priority**, each with the usual three levels (Low/Medium/High
+    and Not urgent/Soon/Urgent). You can rename every level; renaming changes only what
+    you see. Sort by a smart rank (urgency, then priority, then deadline), deadline,
+    priority, urgency or newest.
+  - **Types** (one per task, you define them) and **tags** (several per task), both
+    created as you type and filterable.
+  - **Subtasks**, one level deep. Completing a parent completes its open subtasks.
+  - **Links** between tasks: "blocks / is blocked by" (blocked tasks are flagged, and
+    circular blocking is refused) or "related to".
+  - A task's reminder is delivered like any other (see below), but is managed from the task.
 - **Reminders** — schedule a reminder for a date and time; a background scanner
   delivers each one as an in-app notification (retried on failure, never sent twice).
 - **Notifications** — a bell in the header opens an inbox that slides in from the
@@ -40,7 +51,6 @@ finishing) tasks rewarding.
 
 ### Planned (MVP modules)
 
-- **Tasks** — capture and complete tasks with a focused "today" view.
 - **Quick Capture** — a frictionless braindump inbox so a thought never blocks the
   current task.
 - **Today** — an at-a-glance agenda plus a daily **habit** tracker.

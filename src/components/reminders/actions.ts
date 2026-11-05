@@ -31,7 +31,8 @@ function toDTO(reminder: Reminder): ReminderDTO {
 }
 
 /**
- * The signed-in user's reminders: all pending ones soonest-first (capped at
+ * The signed-in user's standalone reminders (a task's own reminder is managed from
+ * the task, so it isn't listed here): all pending ones soonest-first (capped at
  * MAX_PENDING_REMINDERS by create), followed by the most recent finished ones.
  */
 export async function listReminders(): Promise<ReminderDTO[]> {
@@ -41,12 +42,12 @@ export async function listReminders(): Promise<ReminderDTO[]> {
   const userId = session.user.id;
   const [pending, history] = await Promise.all([
     prisma.reminder.findMany({
-      where: { userId, status: { in: ["PENDING", "SENDING"] } },
+      where: { userId, taskId: null, status: { in: ["PENDING", "SENDING"] } },
       orderBy: { remindAt: "asc" },
       take: MAX_PENDING_REMINDERS,
     }),
     prisma.reminder.findMany({
-      where: { userId, status: { notIn: ["PENDING", "SENDING"] } },
+      where: { userId, taskId: null, status: { notIn: ["PENDING", "SENDING"] } },
       orderBy: { remindAt: "desc" },
       take: HISTORY_LIMIT,
     }),
