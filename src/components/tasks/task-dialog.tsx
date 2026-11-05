@@ -23,7 +23,15 @@ import {
   removeTaskLink,
   updateTask,
 } from "@components/tasks/actions";
-import { MAX_TAGS_PER_TASK, type TaskData, type TaskDTO } from "@lib/schema/task";
+import {
+  MAX_TAGS_PER_TASK,
+  REMINDER_PRESETS,
+  reminderChoiceFor,
+  reminderFromPreset,
+  type ReminderChoice,
+  type TaskData,
+  type TaskDTO,
+} from "@lib/schema/task";
 
 export type TaskDialogState =
   | { mode: "closed" }
@@ -106,6 +114,11 @@ function TaskForm({
   const [tagDraft, setTagDraft] = useState("");
   const [dueDate, setDueDate] = useState(due.date);
   const [dueTime, setDueTime] = useState(due.time);
+  // How the reminder is chosen: none, a preset relative to the deadline, or a custom
+  // date and time (the two inputs below, which only appear for "custom").
+  const [remindChoice, setRemindChoice] = useState<ReminderChoice>(
+    reminderChoiceFor(editing?.dueAt ?? null, editing?.reminderAt ?? null),
+  );
   const [remindDate, setRemindDate] = useState(remind.date);
   const [remindTime, setRemindTime] = useState(remind.time);
 
@@ -123,6 +136,35 @@ function TaskForm({
     setTagDraft("");
   };
 
+  const changeDueDate = (date: string) => {
+    setDueDate(date);
+    if (!date) {
+      setDueTime("");
+      // "10 minutes before" means nothing without a deadline.
+      setRemindChoice((choice) => (choice === "none" || choice === "custom" ? choice : "none"));
+    }
+  };
+
+  // The deadline as an instant, or null while it's empty or incomplete.
+  const dueInstant = (): string | null => {
+    if (!dueDate) return null;
+    const d = new Date(`${dueDate}T${dueTime || END_OF_DAY}:00`);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  };
+
+  const presetReminder = (choice: ReminderChoice): Date | null => {
+    const preset = REMINDER_PRESETS.find((p) => p.value === choice);
+    const due = dueInstant();
+    return preset && due ? new Date(reminderFromPreset(due, preset.minutes)) : null;
+  };
+
+  const reminderOptions = [
+    { value: "none", label: "No reminder" },
+    // Presets are relative to the deadline, so they only exist once there is one.
+    ...(dueDate ? REMINDER_PRESETS.map(({ value, label }) => ({ value, label })) : []),
+    { value: "custom", label: "Custom date & time…" },
+  ];
+
   const submit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
@@ -137,10 +179,18 @@ function TaskForm({
       dueAt = d.toISOString();
     }
     let reminderAt: string | null = null;
-    if (remindDate) {
+    if (remindChoice === "custom") {
+      if (!remindDate) return setError("Pick a reminder date, or choose another reminder option.");
       const r = new Date(`${remindDate}T${remindTime || "09:00"}:00`);
       if (Number.isNaN(r.getTime())) return setError("Pick a valid reminder time.");
       if (r.getTime() <= Date.now()) return setError("Pick a reminder time in the future.");
+      reminderAt = r.toISOString();
+    } else if (remindChoice !== "none") {
+      const r = presetReminder(remindChoice);
+      if (!r) return setError("Set a deadline first, or choose a custom reminder time.");
+      if (r.getTime() <= Date.now()) {
+        return setError("That reminder time has already passed. Pick a later deadline or a custom time.");
+      }
       reminderAt = r.toISOString();
     }
 
@@ -280,7 +330,7 @@ function TaskForm({
             <Input
               type="date"
               value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
+              onChange={(e) => changeDueDate(e.target.value)}
               aria-label="Deadline date"
               className="min-w-0 flex-1"
             />
@@ -298,10 +348,7 @@ function TaskForm({
                 variant="ghost"
                 size="icon"
                 aria-label="Clear deadline"
-                onClick={() => {
-                  setDueDate("");
-                  setDueTime("");
-                }}
+                onClick={() => changeDueDate("")}
               >
                 <XIcon />
               </Button>
@@ -309,39 +356,38 @@ function TaskForm({
           </div>
         </fieldset>
 
-        <fieldset className="flex flex-col gap-1 text-sm font-medium">
+        <fieldset className="flex flex-col gap-1.5 text-sm font-medium">
           <legend className="mb-1">Reminder</legend>
-          <div className="flex gap-2">
-            <Input
-              type="date"
-              value={remindDate}
-              onChange={(e) => setRemindDate(e.target.value)}
-              aria-label="Reminder date"
-              className="min-w-0 flex-1"
-            />
-            <Input
-              type="time"
-              value={remindTime}
-              onChange={(e) => setRemindTime(e.target.value)}
-              aria-label="Reminder time"
-              disabled={!remindDate}
-              className="w-28 shrink-0"
-            />
-            {remindDate && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Clear reminder"
-                onClick={() => {
-                  setRemindDate("");
-                  setRemindTime("");
-                }}
-              >
-                <XIcon />
-              </Button>
-            )}
-          </div>
+          <OptionSelect
+            value={remindChoice}
+            onValueChange={(v) => setRemindChoice(v as ReminderChoice)}
+            options={reminderOptions}
+            aria-label="Reminder"
+          />
+          {remindChoice === "custom" && (
+            <div className="flex gap-2">
+              <Input
+                type="date"
+                value={remindDate}
+                onChange={(e) => setRemindDate(e.target.value)}
+                aria-label="Reminder date"
+                className="min-w-0 flex-1"
+              />
+              <Input
+                type="time"
+                value={remindTime}
+                onChange={(e) => setRemindTime(e.target.value)}
+                aria-label="Reminder time"
+                disabled={!remindDate}
+                className="w-28 shrink-0"
+              />
+            </div>
+          )}
+          {presetReminder(remindChoice) && (
+            <p className="text-xs font-normal text-muted-foreground">
+              Reminds you {format(presetReminder(remindChoice)!, "EEE d MMM, h:mm a")}
+            </p>
+          )}
         </fieldset>
 
         {error && (

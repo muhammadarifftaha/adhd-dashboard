@@ -62,6 +62,7 @@ test.describe("tasks widget", () => {
     await form.getByLabel("Tags").fill("bills");
     await form.getByLabel("Tags").press("Enter");
     await form.getByLabel("Deadline date").fill("2099-01-01");
+    await pick(page, "Reminder", "Custom date & time…");
     await form.getByLabel("Reminder date").fill("2099-01-02");
     await form.getByLabel("Reminder time").fill("09:00");
     await form.getByRole("button", { name: "Save" }).click();
@@ -151,6 +152,7 @@ test.describe("tasks widget", () => {
       await pick(page, "Priority", "Low");
       await pick(page, "Urgency", "Not urgent");
       await f.getByLabel("Deadline date").fill("2020-01-01"); // long past
+      await pick(page, "Reminder", "Custom date & time…");
       await f.getByLabel("Reminder date").fill("2099-03-03");
     });
     await create("Filter home", async (f) => {
@@ -184,9 +186,78 @@ test.describe("tasks widget", () => {
     // Clearing the reminder in the editor removes its badge.
     await expect(row(page, "Filter work").getByText("3 Mar")).toBeVisible();
     await page.getByRole("button", { name: "Edit task: Filter work" }).click();
-    await dialog(page).getByRole("button", { name: "Clear reminder" }).click();
+    await pick(page, "Reminder", "No reminder");
     await dialog(page).getByRole("button", { name: "Save" }).click();
     await expect(row(page, "Filter work").getByText("3 Mar")).toHaveCount(0);
+  });
+
+  test("picks a reminder from presets relative to the deadline, or a custom time", async ({ page }) => {
+    await signIn(page);
+    await expect(quickInput(page)).toBeVisible({ timeout: 30_000 });
+    await quickAdd(page, "Preset reminder");
+
+    await page.getByRole("button", { name: "Edit task: Preset reminder" }).click();
+    const form = dialog(page);
+    const reminder = form.getByRole("combobox", { name: "Reminder", exact: true });
+
+    // With no deadline there is nothing to be "before", so only none/custom are offered.
+    await expect(reminder).toContainText("No reminder");
+    await reminder.click();
+    await expect(page.getByRole("option", { name: "10 minutes before" })).toHaveCount(0);
+    await expect(page.getByRole("option", { name: "Custom date & time…" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    // The custom inputs stay out of the way until asked for.
+    await expect(form.getByLabel("Reminder date")).toHaveCount(0);
+
+    // With a deadline, the presets appear and show the time they resolve to.
+    await form.getByLabel("Deadline date").fill("2099-05-05");
+    await form.getByLabel("Deadline time").fill("10:00");
+    await pick(page, "Reminder", "10 minutes before");
+    await expect(form.getByText(/Reminds you .*9:50 AM/)).toBeVisible();
+    await expect(form.getByLabel("Reminder date")).toHaveCount(0);
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(form).toHaveCount(0);
+    await expect(row(page, "Preset reminder").getByText("5 May, 9:50 AM")).toBeVisible();
+
+    // Reopening shows the same preset (it is recognised from the saved times).
+    await page.getByRole("button", { name: "Edit task: Preset reminder" }).click();
+    await expect(dialog(page).getByRole("combobox", { name: "Reminder", exact: true })).toContainText(
+      "10 minutes before",
+    );
+
+    // Custom reveals the date and time inputs.
+    await pick(page, "Reminder", "Custom date & time…");
+    await dialog(page).getByLabel("Reminder date").fill("2099-05-04");
+    await dialog(page).getByLabel("Reminder time").fill("18:30");
+    await dialog(page).getByRole("button", { name: "Save" }).click();
+    await expect(row(page, "Preset reminder").getByText("4 May, 6:30 PM")).toBeVisible();
+
+    // Removing the deadline drops a preset back to "No reminder" (custom is kept).
+    await page.getByRole("button", { name: "Edit task: Preset reminder" }).click();
+    await expect(dialog(page).getByRole("combobox", { name: "Reminder", exact: true })).toContainText(
+      "Custom date & time",
+    );
+    await pick(page, "Reminder", "1 day before");
+    await dialog(page).getByRole("button", { name: "Clear deadline" }).click();
+    await expect(dialog(page).getByRole("combobox", { name: "Reminder", exact: true })).toContainText(
+      "No reminder",
+    );
+    await dialog(page).getByRole("button", { name: "Save" }).click();
+    await expect(row(page, "Preset reminder").getByText("4 May, 6:30 PM")).toHaveCount(0);
+  });
+
+  test("refuses a preset whose time has already passed", async ({ page }) => {
+    await signIn(page);
+    await expect(quickInput(page)).toBeVisible({ timeout: 30_000 });
+    await quickAdd(page, "Too late preset");
+
+    await page.getByRole("button", { name: "Edit task: Too late preset" }).click();
+    await dialog(page).getByLabel("Deadline date").fill("2020-01-01");
+    await pick(page, "Reminder", "At the deadline");
+    await dialog(page).getByRole("button", { name: "Save" }).click();
+
+    await expect(dialog(page).getByRole("alert")).toContainText("already passed");
+    await expect(dialog(page)).toBeVisible(); // nothing was saved, and the form stays open
   });
 
   test("nests subtasks one level deep and completes them with their parent", async ({ page }) => {

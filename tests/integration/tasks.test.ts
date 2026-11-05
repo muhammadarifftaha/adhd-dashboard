@@ -19,6 +19,9 @@ import { MAX_PENDING_REMINDERS } from "@/lib/schema/reminder";
 import {
   DEFAULT_TASK_LABELS,
   MAX_LINKS_PER_TASK,
+  REMINDER_PRESETS,
+  reminderChoiceFor,
+  reminderFromPreset,
   MAX_SUBTASKS,
   MAX_TASKS,
   MAX_TASK_TYPES,
@@ -142,6 +145,56 @@ describe("labels and tag names", () => {
 
   it("dedupes tag names ignoring case, keeping the first spelling", () => {
     expect(dedupeNames(["Home", "home", "Work", "HOME"])).toEqual(["Home", "Work"]);
+  });
+});
+
+describe("reminder presets", () => {
+  const due = "2026-06-10T12:00:00.000Z";
+  const minus = (minutes: number) => new Date(Date.parse(due) - minutes * 60_000).toISOString();
+
+  it("offers the expected presets, soonest first", () => {
+    expect(REMINDER_PRESETS.map((p) => p.label)).toEqual([
+      "At the deadline",
+      "5 minutes before",
+      "10 minutes before",
+      "15 minutes before",
+      "30 minutes before",
+      "1 hour before",
+      "2 hours before",
+      "1 day before",
+    ]);
+    const minutes = REMINDER_PRESETS.map((p) => p.minutes);
+    expect(minutes).toEqual([...minutes].sort((a, b) => a - b));
+    expect(new Set(REMINDER_PRESETS.map((p) => p.value)).size).toBe(REMINDER_PRESETS.length);
+  });
+
+  it("computes the reminder instant before the deadline", () => {
+    expect(reminderFromPreset(due, 0)).toBe(due);
+    expect(reminderFromPreset(due, 10)).toBe("2026-06-10T11:50:00.000Z");
+    expect(reminderFromPreset(due, 1440)).toBe("2026-06-09T12:00:00.000Z");
+  });
+
+  it("recognises which choice an existing reminder corresponds to", () => {
+    expect(reminderChoiceFor(due, null)).toBe("none");
+    expect(reminderChoiceFor(null, null)).toBe("none");
+    for (const preset of REMINDER_PRESETS) {
+      expect(reminderChoiceFor(due, minus(preset.minutes))).toBe(preset.value);
+    }
+  });
+
+  it("treats anything else as custom, including any reminder when there is no deadline", () => {
+    expect(reminderChoiceFor(due, minus(7))).toBe("custom"); // not a preset offset
+    expect(reminderChoiceFor(due, "2030-01-01T09:00:00.000Z")).toBe("custom");
+    expect(reminderChoiceFor(null, due)).toBe("custom");
+  });
+
+  it("round-trips: a preset reminder saved on a task is read back as that preset", async () => {
+    await signInAs("ivy");
+    const dueAt = inFuture(48 * HOUR);
+    const id = await make({ title: "Preset", dueAt, reminderAt: reminderFromPreset(dueAt, 30) });
+
+    const task = await find(id);
+    expect(reminderChoiceFor(task.dueAt, task.reminderAt)).toBe("30");
   });
 });
 

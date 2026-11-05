@@ -89,6 +89,43 @@ export const updateTaskSchema = taskFieldsSchema;
 
 export type TaskFields = z.infer<typeof taskFieldsSchema>;
 
+// ── Reminder presets ────────────────────────────────────────────────────────
+// A task's reminder is chosen relative to its deadline ("10 minutes before") or as a
+// custom date and time. Presets are only a way to *pick* the time: what is stored is
+// still the absolute reminder instant.
+export const REMINDER_PRESETS = [
+  { value: "0", label: "At the deadline", minutes: 0 },
+  { value: "5", label: "5 minutes before", minutes: 5 },
+  { value: "10", label: "10 minutes before", minutes: 10 },
+  { value: "15", label: "15 minutes before", minutes: 15 },
+  { value: "30", label: "30 minutes before", minutes: 30 },
+  { value: "60", label: "1 hour before", minutes: 60 },
+  { value: "120", label: "2 hours before", minutes: 120 },
+  { value: "1440", label: "1 day before", minutes: 1440 },
+] as const;
+
+export type ReminderChoice = "none" | "custom" | (typeof REMINDER_PRESETS)[number]["value"];
+
+/** The reminder instant (ISO) that is `minutes` before the deadline. */
+export function reminderFromPreset(dueAt: string, minutes: number): string {
+  return new Date(Date.parse(dueAt) - minutes * 60_000).toISOString();
+}
+
+/**
+ * Which dropdown choice describes an existing reminder: a preset if it sits exactly
+ * that long before the deadline, otherwise "custom" (and "none" when there isn't one).
+ */
+export function reminderChoiceFor(dueAt: string | null, reminderAt: string | null): ReminderChoice {
+  if (!reminderAt) return "none";
+  if (dueAt) {
+    const preset = REMINDER_PRESETS.find(
+      (p) => Date.parse(dueAt) - p.minutes * 60_000 === Date.parse(reminderAt),
+    );
+    if (preset) return preset.value;
+  }
+  return "custom";
+}
+
 // ── DTOs ────────────────────────────────────────────────────────────────────
 export type TaskLinkDTO = {
   id: string;
