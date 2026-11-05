@@ -3,7 +3,13 @@ import * as z from "zod";
 // The widgets the dashboard can render. The grid keys cards by these ids, and
 // the persistence layer rejects anything outside this set so stored layout data
 // can't smuggle in unknown items.
-export const WIDGET_IDS = ["calendar", "today", "quickCapture", "tasks"] as const;
+export const WIDGET_IDS = [
+  "calendar",
+  "today",
+  "quickCapture",
+  "tasks",
+  "reminders",
+] as const;
 export type WidgetId = (typeof WIDGET_IDS)[number];
 const WIDGET_ID_SET = new Set<string>(WIDGET_IDS);
 
@@ -14,6 +20,8 @@ export const WIDGET_CONSTRAINTS: Record<WidgetId, { minW: number; minH: number }
   today: { minW: 3, minH: 2 },
   quickCapture: { minW: 3, minH: 2 },
   tasks: { minW: 3, minH: 2 },
+  // Needs room for the add form (3 stacked controls) above at least one row.
+  reminders: { minW: 3, minH: 3 },
 };
 
 // A single placed widget — the subset of react-grid-layout's LayoutItem we
@@ -45,6 +53,7 @@ export const DEFAULT_LAYOUTS: DashboardLayouts = {
     { i: "today", x: 6, y: 0, w: 6, h: 3, minW: 3, minH: 2 },
     { i: "quickCapture", x: 6, y: 3, w: 6, h: 3, minW: 3, minH: 2 },
     { i: "tasks", x: 0, y: 6, w: 6, h: 3, minW: 3, minH: 2 },
+    { i: "reminders", x: 6, y: 6, w: 6, h: 3, minW: 3, minH: 3 },
   ],
 };
 

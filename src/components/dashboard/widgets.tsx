@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { CalendarDays, Inbox, ListTodo, Sun } from "lucide-react";
+import { Bell, CalendarDays, Inbox, ListTodo, Sun } from "lucide-react";
 
 import Calendar from "@components/dashboard/calendar";
+import RemindersWidget from "@components/reminders/reminders-widget";
 import type { WidgetId } from "@lib/schema/dashboard";
 import TodayWidget from "./today";
 
@@ -41,5 +42,10 @@ export const WIDGETS: Record<WidgetId, WidgetDefinition> = {
     title: "Tasks",
     icon: <ListTodo className="size-4 text-muted-foreground" />,
     content: <Placeholder label="Capture and complete tasks" />,
+  },
+  reminders: {
+    title: "Reminders",
+    icon: <Bell className="size-4 text-muted-foreground" />,
+    content: <RemindersWidget />,
   },
 };
