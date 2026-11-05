@@ -16,6 +16,8 @@ const serverEnv: Record<string, string> = {
     process.env.BETTER_AUTH_SECRET ?? "test-better-auth-secret-min-32-characters",
   BETTER_AUTH_URL: BASE_URL,
   AUTH_EMAIL_TRANSPORT: "noop",
+  // Fire due reminders within ~1s (default 30s) so notification specs don't wait.
+  REMINDER_SCAN_INTERVAL_MS: "1000",
   RESEND_API_KEY: process.env.RESEND_API_KEY ?? "re_test_dummy_key",
   EMAIL_FROM: process.env.EMAIL_FROM ?? "test@example.com",
   // Object storage isn't exercised by the auth flows; dummy values keep any

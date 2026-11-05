@@ -36,10 +36,11 @@ model User {
   // Better Auth two-factor plugin
   twoFactorEnabled Boolean? @default(false)
 
-  userSettings UserSettings?
-  twoFactor    TwoFactor[]
-  events       Event[]
-  reminders    Reminder[]
+  userSettings  UserSettings?
+  twoFactor     TwoFactor[]
+  events        Event[]
+  reminders     Reminder[]
+  notifications Notification[]
 
   @@unique([email])
   @@unique([username])
@@ -186,4 +187,22 @@ model Reminder {
   @@index([status, remindAt]) // the due-scan
   @@index([userId, remindAt]) // listing
   @@map("reminder")
+}
+
+// An in-app notification (the bell + sheet in the header). Created server-side, for
+// now when a reminder is delivered or fails for good. The browser shows a native
+// notification for newly arrived unread ones while the app is open.
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String // "reminder" for now; the UI switches on this later
+  title     String
+  body      String?
+  readAt    DateTime? // null = unread
+  createdAt DateTime  @default(now())
+
+  @@index([userId, createdAt]) // the inbox listing
+  @@index([userId, readAt]) // the unread count
+  @@map("notification")
 }

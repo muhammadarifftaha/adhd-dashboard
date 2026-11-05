@@ -4,6 +4,7 @@ export { prisma };
 
 // Every @@map'd table; TRUNCATE … CASCADE clears them regardless of FK order.
 const TABLES = [
+  "notification",
   "reminder",
   "event",
   "two_factor",

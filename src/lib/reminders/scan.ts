@@ -104,10 +104,24 @@ export async function scanDueReminders(): Promise<ScanResult> {
         user.name,
       );
 
-      // Guarded on SENDING so a stale-claim reclaim by another process can't be overwritten.
-      await prisma.reminder.updateMany({
-        where: { id: reminder.id, status: "SENDING" },
-        data: { status: "SENT", deliveredAt: new Date() },
+      // Guarded on SENDING so a stale-claim reclaim by another process can't be
+      // overwritten. The in-app notification is created in the same transaction,
+      // and only if this scan actually made the transition, so it can't duplicate.
+      await prisma.$transaction(async (tx) => {
+        const { count } = await tx.reminder.updateMany({
+          where: { id: reminder.id, status: "SENDING" },
+          data: { status: "SENT", deliveredAt: new Date() },
+        });
+        if (count > 0) {
+          await tx.notification.create({
+            data: {
+              userId: reminder.userId,
+              type: "reminder",
+              title: reminder.title,
+              body: reminder.body,
+            },
+          });
+        }
       });
       result.sent++;
     } catch (error) {
@@ -116,10 +130,23 @@ export async function scanDueReminders(): Promise<ScanResult> {
         { error, reminderId: reminder.id, attempts: reminder.attempts, exhausted },
         "Failed to deliver reminder",
       );
-      await prisma.reminder
-        .updateMany({
-          where: { id: reminder.id, status: "SENDING" },
-          data: { status: exhausted ? "FAILED" : "PENDING" },
+      await prisma
+        .$transaction(async (tx) => {
+          const { count } = await tx.reminder.updateMany({
+            where: { id: reminder.id, status: "SENDING" },
+            data: { status: exhausted ? "FAILED" : "PENDING" },
+          });
+          // The email never went out, but the in-app inbox still can say so.
+          if (exhausted && count > 0) {
+            await tx.notification.create({
+              data: {
+                userId: reminder.userId,
+                type: "reminder",
+                title: reminder.title,
+                body: "Couldn't send the email for this reminder.",
+              },
+            });
+          }
         })
         .catch((updateError) =>
           log.error({ updateError, reminderId: reminder.id }, "Failed to record delivery failure"),
