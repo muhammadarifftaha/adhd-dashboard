@@ -30,7 +30,8 @@ import { Checkbox } from "@components/ui/checkbox";
 import { Input } from "@components/ui/input";
 import { createTask, deleteTask, loadTasks, setTaskDone } from "@components/tasks/actions";
 import { ManageDialog } from "@components/tasks/manage-dialog";
-import { TaskDialog, selectClass, type TaskDialogState } from "@components/tasks/task-dialog";
+import { OptionSelect } from "@components/tasks/option-select";
+import { TaskDialog, type TaskDialogState } from "@components/tasks/task-dialog";
 import { cn } from "@lib/utils";
 import {
   DEFAULT_TASK_LABELS,
@@ -53,6 +54,9 @@ const SORT_LABEL: Record<SortMode, string> = {
 };
 
 type StatusFilter = "open" | "done" | "all";
+
+// Stands in for "no filter" in the filter pickers, whose items need a non-empty value.
+const ALL = "__all";
 
 // One tone per level (lowest to highest); the same scale is used for priority and urgency.
 const LEVEL_TONE = [
@@ -305,47 +309,33 @@ export default function TasksWidget() {
             </button>
           ))}
         </div>
-        <select
-          className={cn(selectClass, "h-7 w-auto text-xs")}
+        <OptionSelect
+          size="sm"
+          className="w-auto text-xs"
           value={sort}
-          onChange={(e) => setSort(e.target.value as SortMode)}
+          onValueChange={(v) => setSort(v as SortMode)}
+          options={SORT_MODES.map((mode) => ({ value: mode, label: SORT_LABEL[mode] }))}
           aria-label="Sort tasks"
-        >
-          {SORT_MODES.map((mode) => (
-            <option key={mode} value={mode}>
-              {SORT_LABEL[mode]}
-            </option>
-          ))}
-        </select>
+        />
         {data.types.length > 0 && (
-          <select
-            className={cn(selectClass, "h-7 w-auto text-xs")}
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
+          <OptionSelect
+            size="sm"
+            className="w-auto text-xs"
+            value={typeFilter || ALL}
+            onValueChange={(v) => setTypeFilter(v === ALL ? "" : v)}
+            options={[{ value: ALL, label: "All types" }, ...data.types.map((t) => ({ value: t.id, label: t.name }))]}
             aria-label="Filter by type"
-          >
-            <option value="">All types</option>
-            {data.types.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
+          />
         )}
         {data.tags.length > 0 && (
-          <select
-            className={cn(selectClass, "h-7 w-auto text-xs")}
-            value={tagFilter}
-            onChange={(e) => setTagFilter(e.target.value)}
+          <OptionSelect
+            size="sm"
+            className="w-auto text-xs"
+            value={tagFilter || ALL}
+            onValueChange={(v) => setTagFilter(v === ALL ? "" : v)}
+            options={[{ value: ALL, label: "All tags" }, ...data.tags.map((t) => ({ value: t.id, label: `#${t.name}` }))]}
             aria-label="Filter by tag"
-          >
-            <option value="">All tags</option>
-            {data.tags.map((t) => (
-              <option key={t.id} value={t.id}>
-                #{t.name}
-              </option>
-            ))}
-          </select>
+          />
         )}
         <Button
           type="button"

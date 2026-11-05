@@ -16,6 +16,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@components/ui/dialog";
+import { OptionSelect } from "@components/tasks/option-select";
 import {
   addTaskLink,
   createTask,
@@ -29,9 +30,6 @@ export type TaskDialogState =
   | { mode: "create"; parentId?: string }
   | { mode: "edit"; task: TaskDTO };
 
-export const selectClass =
-  "h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30";
-
 // A deadline with no time of day is stored as the end of that day; the form shows
 // such a value as a date alone.
 const END_OF_DAY = "23:59";
@@ -42,6 +40,10 @@ function splitInstant(iso: string | null) {
   const time = format(d, "HH:mm");
   return { date: format(d, "yyyy-MM-dd"), time: time === END_OF_DAY ? "" : time };
 }
+
+/** Level names as select options; the value is the stored level number. */
+const levelOptions = (names: string[]) =>
+  names.map((label, level) => ({ value: String(level), label }));
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -196,32 +198,20 @@ function TaskForm({
 
         <div className="grid grid-cols-2 gap-3">
           <Field label="Priority">
-            <select
-              className={selectClass}
-              value={priority}
-              onChange={(e) => setPriority(Number(e.target.value))}
+            <OptionSelect
+              value={String(priority)}
+              onValueChange={(v) => setPriority(Number(v))}
+              options={levelOptions(data.labels.priority)}
               aria-label="Priority"
-            >
-              {data.labels.priority.map((name, level) => (
-                <option key={level} value={level}>
-                  {name}
-                </option>
-              ))}
-            </select>
+            />
           </Field>
           <Field label="Urgency">
-            <select
-              className={selectClass}
-              value={urgency}
-              onChange={(e) => setUrgency(Number(e.target.value))}
+            <OptionSelect
+              value={String(urgency)}
+              onValueChange={(v) => setUrgency(Number(v))}
+              options={levelOptions(data.labels.urgency)}
               aria-label="Urgency"
-            >
-              {data.labels.urgency.map((name, level) => (
-                <option key={level} value={level}>
-                  {name}
-                </option>
-              ))}
-            </select>
+            />
           </Field>
         </div>
 
@@ -360,6 +350,8 @@ function TaskForm({
           </p>
         )}
 
+        {editing && <LinksSection task={editing} data={data} onChanged={onChanged} />}
+
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
@@ -371,7 +363,6 @@ function TaskForm({
         </DialogFooter>
       </form>
 
-      {editing && <LinksSection task={editing} data={data} onChanged={onChanged} />}
     </>
   );
 }
@@ -456,31 +447,20 @@ function LinksSection({
 
       {candidates.length > 0 && (
         <div className="flex gap-2">
-          <select
-            className={`${selectClass} w-36 shrink-0`}
+          <OptionSelect
             value={relation}
-            onChange={(e) => setRelation(e.target.value as typeof relation)}
+            onValueChange={(v) => setRelation(v as typeof relation)}
+            options={[...RELATIONS]}
             aria-label="Link type"
-          >
-            {RELATIONS.map((r) => (
-              <option key={r.value} value={r.value}>
-                {r.label}
-              </option>
-            ))}
-          </select>
-          <select
-            className={selectClass}
+            className="w-40 shrink-0"
+          />
+          <OptionSelect
             value={otherId}
-            onChange={(e) => setOtherId(e.target.value)}
+            onValueChange={setOtherId}
+            options={candidates.map((t) => ({ value: t.id, label: t.title }))}
+            placeholder="Choose a task…"
             aria-label="Task to link"
-          >
-            <option value="">Choose a task…</option>
-            {candidates.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title}
-              </option>
-            ))}
-          </select>
+          />
           <Button type="button" size="sm" disabled={busy || !otherId} onClick={() => void add()}>
             <PlusIcon />
             Link

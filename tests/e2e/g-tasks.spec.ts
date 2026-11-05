@@ -21,6 +21,14 @@ const quickForm = (page: Page) => page.locator("form").filter({ has: quickInput(
 const dialog = (page: Page) => page.getByRole("dialog");
 const row = (page: Page, title: string) => page.getByRole("listitem").filter({ hasText: title });
 
+// The pickers are shadcn Selects (a combobox button + a listbox rendered in a
+// portal), so open one by its accessible name and click the option. Every picker's
+// name is unique on the page, so no scoping is needed.
+async function pick(page: Page, name: string, option: string) {
+  await page.getByRole("combobox", { name, exact: true }).click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+}
+
 async function quickAdd(page: Page, title: string) {
   await quickInput(page).fill(title);
   await quickForm(page).getByRole("button", { name: "Add" }).click();
@@ -48,8 +56,8 @@ test.describe("tasks widget", () => {
     await quickForm(page).getByRole("button", { name: "Details…" }).click();
     const form = dialog(page);
     await form.getByLabel("Task title").fill("Pay rent");
-    await form.getByLabel("Priority", { exact: true }).selectOption({ label: "High" });
-    await form.getByLabel("Urgency", { exact: true }).selectOption({ label: "Urgent" });
+    await pick(page, "Priority", "High");
+    await pick(page, "Urgency", "Urgent");
     await form.getByLabel("Type", { exact: true }).fill("Home");
     await form.getByLabel("Tags").fill("bills");
     await form.getByLabel("Tags").press("Enter");
@@ -97,7 +105,7 @@ test.describe("tasks widget", () => {
     await quickAdd(page, "Rename check");
 
     await page.getByRole("button", { name: "Edit task: Rename check" }).click();
-    await dialog(page).getByLabel("Priority", { exact: true }).selectOption({ label: "High" });
+    await pick(page, "Priority", "High");
     await dialog(page).getByRole("button", { name: "Save" }).click();
     await expect(row(page, "Rename check").getByText("High")).toBeVisible();
 
@@ -140,8 +148,8 @@ test.describe("tasks widget", () => {
       await f.getByLabel("Type", { exact: true }).fill("Work-e2e");
       await f.getByLabel("Tags").fill("alpha");
       await f.getByLabel("Tags").press("Enter");
-      await f.getByLabel("Priority", { exact: true }).selectOption({ label: "Low" });
-      await f.getByLabel("Urgency", { exact: true }).selectOption({ label: "Not urgent" });
+      await pick(page, "Priority", "Low");
+      await pick(page, "Urgency", "Not urgent");
       await f.getByLabel("Deadline date").fill("2020-01-01"); // long past
       await f.getByLabel("Reminder date").fill("2099-03-03");
     });
@@ -149,7 +157,7 @@ test.describe("tasks widget", () => {
       await f.getByLabel("Type", { exact: true }).fill("Home-e2e");
       await f.getByLabel("Tags").fill("beta");
       await f.getByLabel("Tags").press("Enter");
-      await f.getByLabel("Priority", { exact: true }).selectOption({ label: "High" });
+      await pick(page, "Priority", "High");
     });
 
     // An overdue open task says so.
@@ -157,20 +165,20 @@ test.describe("tasks widget", () => {
     await expect(row(page, "Filter home").getByText("overdue")).toHaveCount(0);
 
     // Filter by type, then by tag.
-    await page.getByLabel("Filter by type").selectOption({ label: "Work-e2e" });
+    await pick(page, "Filter by type", "Work-e2e");
     await expect(row(page, "Filter work")).toBeVisible();
     await expect(row(page, "Filter home")).toHaveCount(0);
-    await page.getByLabel("Filter by type").selectOption({ label: "All types" });
-    await page.getByLabel("Filter by tag").selectOption({ label: "#beta" });
+    await pick(page, "Filter by type", "All types");
+    await pick(page, "Filter by tag", "#beta");
     await expect(row(page, "Filter home")).toBeVisible();
     await expect(row(page, "Filter work")).toHaveCount(0);
-    await page.getByLabel("Filter by tag").selectOption({ label: "All tags" });
+    await pick(page, "Filter by tag", "All tags");
 
     // Sorting by priority puts the High one first; by deadline, the dated one first.
     const names = () => page.getByRole("checkbox", { name: /^Complete task: Filter/ });
-    await page.getByLabel("Sort tasks").selectOption({ label: "Priority" });
+    await pick(page, "Sort tasks", "Priority");
     await expect(names().first()).toHaveAttribute("aria-label", "Complete task: Filter home");
-    await page.getByLabel("Sort tasks").selectOption({ label: "Deadline" });
+    await pick(page, "Sort tasks", "Deadline");
     await expect(names().first()).toHaveAttribute("aria-label", "Complete task: Filter work");
 
     // Clearing the reminder in the editor removes its badge.
@@ -213,8 +221,8 @@ test.describe("tasks widget", () => {
 
     await page.getByRole("button", { name: "Edit task: Publish post" }).click();
     const links = dialog(page).getByRole("region", { name: "Linked tasks" });
-    await links.getByLabel("Link type").selectOption({ label: "is blocked by" });
-    await links.getByLabel("Task to link").selectOption({ label: "Write draft" });
+    await pick(page, "Link type", "is blocked by");
+    await pick(page, "Task to link", "Write draft");
     await links.getByRole("button", { name: "Link" }).click();
     await expect(links.getByRole("listitem").filter({ hasText: "Blocked by" })).toContainText("Write draft");
     await page.keyboard.press("Escape");
