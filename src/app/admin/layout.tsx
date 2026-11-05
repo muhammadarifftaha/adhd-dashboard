@@ -3,11 +3,6 @@ import { redirect } from "next/navigation";
 
 import { auth } from "@/lib/auth";
 
-// @next-codemod-ignore Cache Components adoption: this segment temporarily allows blocking.
-// Remove this opt-out after verifying the segment passes validation without it.
-// See: https://nextjs.org/docs/app/guides/migrating-to-cache-components
-export const instant = false;
-
 /**
  * Server-side RBAC for the entire /admin subtree. The proxy only checks for a
  * session (presence), not the role, and proxy matching can be bypassed — so
