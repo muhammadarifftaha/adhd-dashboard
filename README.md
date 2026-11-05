@@ -5,9 +5,9 @@ workday. It's designed around how an ADHD brain actually works: low-friction cap
 a clear "what now?" view, and dopamine-positive feedback loops that make starting (and
 finishing) tasks rewarding.
 
-> **Status:** Pre-MVP. Authentication and account management are built; the core
-> feature modules (tasks, habits, gamification) and their schema are next. Expect
-> breaking changes.
+> **Status:** Pre-MVP. Authentication, account management, the widget dashboard,
+> calendar, reminders and notifications are built; the remaining feature modules
+> (tasks, habits, gamification) are next. Expect breaking changes.
 
 ## Features
 
@@ -23,6 +23,17 @@ finishing) tasks rewarding.
   and toggle 2FA — all from the profile dropdown.
 - **Profile** — editable display name and avatar, uploaded to self-hosted S3-compatible (Garage) object
   storage, with auto-generated initials as a fallback.
+- **Widget dashboard** — a drag-and-resize grid of widgets that you can lock in place.
+- **Calendar** — a "today" view with a 24-hour grid, all-day events and a now-line.
+- **Reminders** — schedule a reminder for a date and time; a background scanner
+  delivers each one as an in-app notification (retried on failure, never sent twice).
+- **Notifications** — a bell in the header opens an inbox that slides in from the
+  right. Notifications also appear as browser notifications while the app is open.
+- **Web push (optional)** — notifications can reach a device even when the app is
+  closed. Implemented in-house (no push library) and off until you set the `VAPID_*`
+  variables; see [Web push](#web-push-optional).
+- **Installable app** — a web app manifest and icons let you add it to your Home Screen,
+  which iPhone and iPad require before they allow web push.
 - **Transactional email** — verification, password-reset, email-change, and
   username-changed messages, authored with [React Email](https://react.email) and
   delivered through [Resend](https://resend.com).
@@ -51,6 +62,8 @@ finishing) tasks rewarding.
 | Auth           | [Better Auth](https://www.better-auth.com) (email + password, 2FA, sessions) |
 | Object storage | [Garage](https://garagehq.deuxfleurs.fr) (S3-compatible), for avatars & uploads |
 | Email          | [Resend](https://resend.com) + [React Email](https://react.email)            |
+| Notifications  | In-app inbox, Notification API, and Web Push (RFC 8030/8291/8292, no library) |
+| Testing        | Vitest (integration, against a throwaway Postgres DB) + Playwright (E2E)     |
 | Deployment     | Docker Compose, self-hosted, exposed via Cloudflare Tunnel                   |
 
 ## Architecture
@@ -84,7 +97,9 @@ is through the Cloudflare Tunnel, so no firewall ports need to be opened.
 
 - [Node.js](https://nodejs.org) 22+
 - [pnpm](https://pnpm.io) 10+ (this repo pins the version via `packageManager`)
-- A PostgreSQL instance (local install, or `docker run`)
+- [Docker](https://www.docker.com) — `pnpm dev` starts PostgreSQL and Garage (S3) for you
+  through `compose.yaml`. To use your own Postgres or S3 instead, point the variables in
+  `.env` at them and run `pnpm next dev` directly.
 
 ### Setup
 
@@ -94,22 +109,62 @@ pnpm install
 
 # 2. Configure environment
 cp .env.example .env
-#    Then edit .env — at minimum set DATABASE_URL and BETTER_AUTH_SECRET.
-#    Generate an auth secret with:
-openssl rand -base64 32
+#    Then edit .env and fill in the empty values:
+#      BETTER_AUTH_SECRET   openssl rand -base64 32
+#      GARAGE_RPC_SECRET    openssl rand -hex 32
+#      S3_ACCESS_KEY_ID     echo GK$(openssl rand -hex 12)
+#      S3_SECRET_ACCESS_KEY openssl rand -hex 32
 
-# 3. Apply the database schema and generate the Prisma client
-pnpm prisma migrate dev
+# 3. Start Postgres + Garage, then apply the schema and generate the Prisma client
+pnpm db:up
+pnpm db:migrate
 pnpm prisma generate
 
-# 4. Seed the initial admin user (reads ADMIN_EMAIL / ADMIN_PASSWORD from .env)
-pnpm prisma db seed
+# 4. Seed the dev admin (reads SEED_ADMIN_USERNAME / _EMAIL / _PASSWORD from .env)
+pnpm db:seed
 
-# 5. Start the dev server
+# 5. Start the dev server (also runs `pnpm db:up`, so step 3's first line is optional later)
 pnpm dev
 ```
 
-The app runs at [http://localhost:3000](http://localhost:3000).
+The app runs at [http://localhost:3000](http://localhost:3000). Sign in with the
+seeded admin, or skip step 4 and use the first-run setup page.
+
+The seed creates one pre-verified admin plus a few sample calendar events, and refuses
+to run unless `DATABASE_URL` points at localhost.
+
+> After changing `.env` or the Prisma schema, run `pnpm prisma generate` and restart
+> `pnpm dev` — it caches the Prisma client between reloads.
+
+### Common commands
+
+| Command                           | What it does                                              |
+| --------------------------------- | --------------------------------------------------------- |
+| `pnpm dev`                        | Start Postgres + Garage, then the Next.js dev server      |
+| `pnpm db:up` / `db:down`          | Start / stop the Postgres and Garage containers           |
+| `pnpm db:reset`                   | Stop the containers **and delete their volumes** (data)   |
+| `pnpm db:migrate` / `db:seed`     | Apply migrations / seed the dev admin                     |
+| `pnpm storage:init`               | (Re)create the Garage bucket and key from `.env`          |
+| `pnpm push:keys`                  | Generate a VAPID key pair for web push                    |
+| `pnpm icons:generate`             | Regenerate the app icons in `public/icons/`               |
+| `pnpm test`                       | Vitest integration tests (needs the Postgres container)   |
+| `pnpm test:e2e`                   | Playwright end-to-end tests                               |
+| `pnpm lint` / `pnpm build`        | Lint / production build                                   |
+
+### Web push (optional)
+
+Without any configuration you still get the in-app inbox and browser notifications while
+the app is open. To also reach a device when the app is closed:
+
+1. Run `pnpm push:keys` and put the output in `.env` as `VAPID_PUBLIC_KEY` and
+   `VAPID_PRIVATE_KEY`. Keep the private key secret.
+2. Set `VAPID_SUBJECT` to a contact address for the push services, e.g.
+   `mailto:you@example.com`. It is sent to Google/Apple/Mozilla with every push.
+3. Restart the server, open the bell, and choose **Enable** on each device.
+
+Push needs HTTPS (or `localhost`). On iPhone and iPad, first use Share → **Add to Home
+Screen** and open the app from the Home Screen icon — Safari only exposes push to
+installed apps. Rotating the VAPID keys makes every device re-enable push.
 
 ### Environment variables
 
@@ -123,9 +178,13 @@ src/
   app/          # Next.js App Router routes, layouts, pages
   components/   # React components (ui/ holds shadcn primitives)
   emails/       # React Email templates for transactional mail
-  lib/          # Shared utilities — db client, auth, storage, email
+  lib/          # Shared utilities — db client, auth, storage, email, reminders, push
   hooks/        # Custom React hooks
+public/         # Static files: service worker (sw.js), app icons
+scripts/        # Garage bootstrap, VAPID key and icon generators
+tests/          # integration/ (Vitest) and e2e/ (Playwright)
 prisma/         # Prisma schema, migrations, seed script
+compose.yaml    # Dev stack: PostgreSQL + Garage
 ```
 
 Per-folder TypeScript path aliases are configured in `tsconfig.json`:
