@@ -124,6 +124,63 @@ test.describe("tasks widget", () => {
     await expect(row(page, "Rename check").getByText("High")).toBeVisible();
   });
 
+  test("filters by type and tag, re-sorts, flags overdue, and clears a reminder", async ({ page }) => {
+    await signIn(page);
+    await expect(quickInput(page)).toBeVisible({ timeout: 30_000 });
+
+    const create = async (title: string, fill: (form: ReturnType<typeof dialog>) => Promise<void>) => {
+      await quickForm(page).getByRole("button", { name: "Details…" }).click();
+      await dialog(page).getByLabel("Task title").fill(title);
+      await fill(dialog(page));
+      await dialog(page).getByRole("button", { name: "Save" }).click();
+      await expect(row(page, title)).toBeVisible();
+    };
+
+    await create("Filter work", async (f) => {
+      await f.getByLabel("Type", { exact: true }).fill("Work-e2e");
+      await f.getByLabel("Tags").fill("alpha");
+      await f.getByLabel("Tags").press("Enter");
+      await f.getByLabel("Priority", { exact: true }).selectOption({ label: "Low" });
+      await f.getByLabel("Urgency", { exact: true }).selectOption({ label: "Not urgent" });
+      await f.getByLabel("Deadline date").fill("2020-01-01"); // long past
+      await f.getByLabel("Reminder date").fill("2099-03-03");
+    });
+    await create("Filter home", async (f) => {
+      await f.getByLabel("Type", { exact: true }).fill("Home-e2e");
+      await f.getByLabel("Tags").fill("beta");
+      await f.getByLabel("Tags").press("Enter");
+      await f.getByLabel("Priority", { exact: true }).selectOption({ label: "High" });
+    });
+
+    // An overdue open task says so.
+    await expect(row(page, "Filter work").getByText("overdue")).toBeVisible();
+    await expect(row(page, "Filter home").getByText("overdue")).toHaveCount(0);
+
+    // Filter by type, then by tag.
+    await page.getByLabel("Filter by type").selectOption({ label: "Work-e2e" });
+    await expect(row(page, "Filter work")).toBeVisible();
+    await expect(row(page, "Filter home")).toHaveCount(0);
+    await page.getByLabel("Filter by type").selectOption({ label: "All types" });
+    await page.getByLabel("Filter by tag").selectOption({ label: "#beta" });
+    await expect(row(page, "Filter home")).toBeVisible();
+    await expect(row(page, "Filter work")).toHaveCount(0);
+    await page.getByLabel("Filter by tag").selectOption({ label: "All tags" });
+
+    // Sorting by priority puts the High one first; by deadline, the dated one first.
+    const names = () => page.getByRole("checkbox", { name: /^Complete task: Filter/ });
+    await page.getByLabel("Sort tasks").selectOption({ label: "Priority" });
+    await expect(names().first()).toHaveAttribute("aria-label", "Complete task: Filter home");
+    await page.getByLabel("Sort tasks").selectOption({ label: "Deadline" });
+    await expect(names().first()).toHaveAttribute("aria-label", "Complete task: Filter work");
+
+    // Clearing the reminder in the editor removes its badge.
+    await expect(row(page, "Filter work").getByText("3 Mar")).toBeVisible();
+    await page.getByRole("button", { name: "Edit task: Filter work" }).click();
+    await dialog(page).getByRole("button", { name: "Clear reminder" }).click();
+    await dialog(page).getByRole("button", { name: "Save" }).click();
+    await expect(row(page, "Filter work").getByText("3 Mar")).toHaveCount(0);
+  });
+
   test("nests subtasks one level deep and completes them with their parent", async ({ page }) => {
     await signIn(page);
     await expect(quickInput(page)).toBeVisible({ timeout: 30_000 });

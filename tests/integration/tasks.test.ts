@@ -14,10 +14,13 @@ import {
   updateTask,
 } from "@/components/tasks/actions";
 import { scanDueReminders } from "@/lib/reminders/scan";
+import { DEFAULT_LAYOUTS, normalizeDashboardLayouts, parseDashboardLayouts, WIDGET_CONSTRAINTS } from "@/lib/schema/dashboard";
 import { MAX_PENDING_REMINDERS } from "@/lib/schema/reminder";
 import {
   DEFAULT_TASK_LABELS,
+  MAX_LINKS_PER_TASK,
   MAX_SUBTASKS,
+  MAX_TASKS,
   MAX_TASK_TYPES,
   dedupeNames,
   isBlocked,
@@ -626,5 +629,78 @@ describe("isolation", () => {
 
     setCookieHeader("");
     expect((await loadTasks()).tasks).toEqual([]);
+  });
+});
+
+describe("limits and in-flight reminders", () => {
+  it("caps the total number of tasks per user", async () => {
+    const user = await signInAs("ivy");
+    await prisma.task.createMany({
+      data: Array.from({ length: MAX_TASKS }, (_, i) => ({ userId: user.id, title: `t${i}` })),
+    });
+
+    expect(await createTask({ title: "one too many" })).toEqual({
+      error: `You can have at most ${MAX_TASKS} tasks.`,
+    });
+    // Another user is unaffected.
+    await signInAs("max");
+    expect("id" in (await createTask({ title: "fine" }))).toBe(true);
+  });
+
+  it("caps the links on one task", async () => {
+    await signInAs("ivy");
+    const hub = await make({ title: "hub" });
+    for (let i = 0; i < MAX_LINKS_PER_TASK; i++) {
+      expect(await addTaskLink(hub, await make({ title: `spoke${i}` }), "RELATED")).toBeUndefined();
+    }
+    const extra = await make({ title: "extra" });
+    expect(await addTaskLink(hub, extra, "RELATED")).toEqual({
+      error: `A task can have at most ${MAX_LINKS_PER_TASK} links.`,
+    });
+    expect((await find(extra)).links).toEqual([]);
+  });
+
+  it("leaves a reminder alone while it is being delivered, rather than fighting the scanner", async () => {
+    await signInAs("ivy");
+    const id = await make({ title: "Mid-flight", reminderAt: inFuture() });
+    await prisma.reminder.update({ where: { taskId: id }, data: { status: "SENDING", attempts: 1 } });
+
+    // Editing the task, or even clearing its reminder, must not touch the claimed row.
+    expect(await updateTask(id, { title: "Renamed", reminderAt: null })).toBeUndefined();
+    expect(await prisma.reminder.findUniqueOrThrow({ where: { taskId: id } })).toMatchObject({
+      status: "SENDING",
+      title: "Mid-flight",
+      attempts: 1,
+    });
+    expect((await find(id)).title).toBe("Renamed");
+  });
+
+  it("deleting a task deletes its pending reminder so it can never fire", async () => {
+    await signInAs("ivy");
+    const id = await make({ title: "Ghost", reminderAt: inFuture() });
+    const reminder = await prisma.reminder.findUniqueOrThrow({ where: { taskId: id } });
+    await prisma.reminder.update({ where: { id: reminder.id }, data: { remindAt: new Date(Date.now() - 1000) } });
+
+    await deleteTask(id);
+
+    expect(await scanDueReminders()).toMatchObject({ claimed: 0, sent: 0 });
+    expect(await prisma.notification.count()).toBe(0);
+  });
+});
+
+describe("the dashboard layout for the Tasks card", () => {
+  it("is large enough for the add row, filters and a couple of tasks", () => {
+    expect(WIDGET_CONSTRAINTS.tasks).toEqual({ minW: 4, minH: 5 });
+    const tasks = DEFAULT_LAYOUTS.lg!.find((item) => item.i === "tasks")!;
+    expect(tasks.w).toBeGreaterThanOrEqual(4);
+    expect(tasks.h).toBeGreaterThanOrEqual(5);
+  });
+
+  it("re-pins the minimum size on a layout saved before the card grew", () => {
+    const old = { lg: [{ i: "tasks", x: 0, y: 0, w: 3, h: 3, minW: 3, minH: 2 }] };
+
+    for (const layouts of [parseDashboardLayouts(old)!, normalizeDashboardLayouts(old)]) {
+      expect(layouts.lg!.find((item) => item.i === "tasks")).toMatchObject({ minW: 4, minH: 5 });
+    }
   });
 });
