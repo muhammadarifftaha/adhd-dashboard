@@ -39,6 +39,7 @@ model User {
   userSettings UserSettings?
   twoFactor    TwoFactor[]
   events       Event[]
+  reminders    Reminder[]
 
   @@unique([email])
   @@unique([username])
@@ -108,17 +109,17 @@ model Verification {
 }
 
 model UserSettings {
-  id        String   @id
-  user      User     @relation(fields: [id], references: [id], onDelete: Cascade)
-  theme     String   @default("system")
-  timezone  String   @default("UTC")
+  id              String   @id
+  user            User     @relation(fields: [id], references: [id], onDelete: Cascade)
+  theme           String   @default("system")
+  timezone        String   @default("UTC")
   // Per-breakpoint react-grid-layout arrangement of the dashboard widgets,
   // shaped as { [breakpoint]: LayoutItem[] }. Validated on write (see
   // lib/schema/dashboard.ts); null until the user first rearranges a card.
   dashboardLayout Json?
   // add more typed preference columns here as you need them
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   @@map("user_settings")
 }
@@ -160,4 +161,29 @@ model Event {
   // Supports the month-range query (events for a user overlapping a window).
   @@index([userId, start])
   @@map("event")
+}
+
+// A one-off reminder, delivered by email once `remindAt` passes. A background
+// scan claims due PENDING rows (FOR UPDATE SKIP LOCKED) and sends them.
+//
+// Lifecycle: PENDING -> SENDING (claimed by the scan) -> SENT. The user can CANCEL a
+// PENDING one. A failed send returns the row to PENDING until `attempts` is
+// exhausted, then it becomes FAILED. A row stuck in SENDING (process died mid-send)
+// is reclaimed after a timeout.
+model Reminder {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title       String
+  body        String?
+  remindAt    DateTime // absolute UTC instant
+  status      String    @default("PENDING") // PENDING | SENDING | SENT | CANCELLED | FAILED
+  attempts    Int       @default(0) // delivery attempts made so far
+  deliveredAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, remindAt]) // the due-scan
+  @@index([userId, remindAt]) // listing
+  @@map("reminder")
 }

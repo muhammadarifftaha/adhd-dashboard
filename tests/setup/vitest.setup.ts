@@ -71,6 +71,19 @@ vi.mock("@/lib/email", async () => {
       username: string,
       name?: string,
     ) => recordEmail({ kind: "username-changed", to, username, name }),
+    sendReminderEmail: async (
+      to: string,
+      reminder: { title: string; body?: string | null; whenLabel: string },
+      name?: string,
+    ) =>
+      recordEmail({
+        kind: "reminder",
+        to,
+        name,
+        title: reminder.title,
+        body: reminder.body,
+        whenLabel: reminder.whenLabel,
+      }),
   };
 });
 

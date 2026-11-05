@@ -5,6 +5,7 @@
 import { Resend } from "resend";
 
 import ChangeEmailVerification from "@/emails/change-email-verification";
+import ReminderEmail from "@/emails/reminder-email";
 import ResetPasswordEmail from "@/emails/reset-password-email";
 import UsernameChangedEmail from "@/emails/username-changed";
 import VerificationEmail from "@/emails/verification-email";
@@ -76,5 +77,25 @@ export async function sendUsernameChangedEmail(
     to,
     "Your username was changed",
     <UsernameChangedEmail username={username} name={name} />,
+  );
+}
+
+export async function sendReminderEmail(
+  to: string,
+  reminder: { title: string; body?: string | null; whenLabel: string },
+  name?: string,
+) {
+  // The title is user-supplied and lands in the Subject header: collapse any
+  // line breaks so it can never inject extra headers.
+  const subject = `Reminder: ${reminder.title.replace(/[\r\n]+/g, " ")}`;
+  await send(
+    to,
+    subject,
+    <ReminderEmail
+      title={reminder.title}
+      body={reminder.body}
+      whenLabel={reminder.whenLabel}
+      name={name}
+    />,
   );
 }

@@ -1,0 +1,120 @@
+"use server";
+
+import { headers } from "next/headers";
+
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+import { logger } from "@/lib/logger";
+import type { Reminder } from "@/generated/prisma/client";
+import {
+  MAX_PENDING_REMINDERS,
+  reminderInputSchema,
+  type ReminderDTO,
+  type ReminderStatus,
+} from "@/lib/schema/reminder";
+
+type ReminderResult = { reminder: ReminderDTO } | { error: string };
+
+// Bounds on how much one listing call can return, so a user with a long history
+// can't turn this into an unbounded query.
+const HISTORY_LIMIT = 20;
+
+function toDTO(reminder: Reminder): ReminderDTO {
+  return {
+    id: reminder.id,
+    title: reminder.title,
+    body: reminder.body,
+    remindAt: reminder.remindAt.toISOString(),
+    status: reminder.status as ReminderStatus,
+    deliveredAt: reminder.deliveredAt?.toISOString() ?? null,
+  };
+}
+
+/**
+ * The signed-in user's reminders: all pending ones soonest-first (capped at
+ * MAX_PENDING_REMINDERS by create), followed by the most recent finished ones.
+ */
+export async function listReminders(): Promise<ReminderDTO[]> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session) return [];
+
+  const userId = session.user.id;
+  const [pending, history] = await Promise.all([
+    prisma.reminder.findMany({
+      where: { userId, status: { in: ["PENDING", "SENDING"] } },
+      orderBy: { remindAt: "asc" },
+      take: MAX_PENDING_REMINDERS,
+    }),
+    prisma.reminder.findMany({
+      where: { userId, status: { notIn: ["PENDING", "SENDING"] } },
+      orderBy: { remindAt: "desc" },
+      take: HISTORY_LIMIT,
+    }),
+  ]);
+
+  return [...pending, ...history].map(toDTO);
+}
+
+export async function createReminder(input: unknown): Promise<ReminderResult> {
+  const log = logger.child({ function: "createReminder", module: "reminders" });
+
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session) return { error: "You must be signed in to add a reminder." };
+
+  // Public Server Action: re-validate so the client form can't be bypassed.
+  const parsed = reminderInputSchema.safeParse(input);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Invalid reminder." };
+  }
+  const data = parsed.data;
+  const userId = session.user.id;
+
+  try {
+    const pendingCount = await prisma.reminder.count({
+      where: { userId, status: "PENDING" },
+    });
+    if (pendingCount >= MAX_PENDING_REMINDERS) {
+      return {
+        error: `You can have at most ${MAX_PENDING_REMINDERS} pending reminders.`,
+      };
+    }
+
+    const reminder = await prisma.reminder.create({
+      data: {
+        userId,
+        title: data.title,
+        body: data.body || null,
+        remindAt: new Date(data.remindAt),
+      },
+    });
+    return { reminder: toDTO(reminder) };
+  } catch (error) {
+    log.error({ error, userId }, "Failed to create reminder");
+    return { error: "Could not create the reminder. Please try again." };
+  }
+}
+
+/** Cancel a still-pending reminder. Sent/failed/cancelled ones are left alone. */
+export async function cancelReminder(
+  id: string,
+): Promise<{ error: string } | undefined> {
+  const log = logger.child({ function: "cancelReminder", module: "reminders" });
+
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session) return { error: "You must be signed in to cancel a reminder." };
+
+  try {
+    // Scoped by userId and status in one statement: it's a no-op (not an error)
+    // for someone else's reminder, and it can't race a send that just claimed it.
+    const { count } = await prisma.reminder.updateMany({
+      where: { id, userId: session.user.id, status: "PENDING" },
+      data: { status: "CANCELLED" },
+    });
+    if (count === 0) return { error: "Reminder not found or already sent." };
+  } catch (error) {
+    log.error({ error, userId: session.user.id, id }, "Failed to cancel reminder");
+    return { error: "Could not cancel the reminder. Please try again." };
+  }
+
+  return undefined;
+}

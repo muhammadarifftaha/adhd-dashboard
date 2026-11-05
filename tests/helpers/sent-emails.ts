@@ -8,7 +8,8 @@ export type SentEmailKind =
   | "verification"
   | "reset"
   | "change-email"
-  | "username-changed";
+  | "username-changed"
+  | "reminder";
 
 export type SentEmail = {
   kind: SentEmailKind;
@@ -17,6 +18,9 @@ export type SentEmail = {
   newEmail?: string;
   username?: string;
   name?: string;
+  title?: string;
+  body?: string | null;
+  whenLabel?: string;
 };
 
 const emails: SentEmail[] = [];
