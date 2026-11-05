@@ -1,16 +1,19 @@
 /**
- * Dev seed: creates a ready-to-use admin and a regular user (both email-verified,
- * so they can sign in immediately) plus a few calendar events for today.
+ * Dev seed: creates a single, ready-to-use admin account (email-verified, so it
+ * can sign in immediately) plus a few calendar events for today.
  *
- * Idempotent — users are upserted by email and events by their fixed `uid`, so
- * it is safe to re-run. Re-running also resets the seeded users' passwords to
- * the configured values.
+ * Idempotent — the user is upserted by email and events by their fixed `uid`, so
+ * it is safe to re-run. Re-running also resets the admin's password to the
+ * configured value.
  *
  *   pnpm db:up        # ensure Postgres is running
  *   pnpm db:seed
  *
- * Credentials are dev-only defaults, overridable via env:
- *   SEED_ADMIN_PASSWORD / SEED_USER_PASSWORD
+ * The admin's credentials are configurable via env (see .env.example):
+ *   SEED_ADMIN_USERNAME / SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD
+ * They are validated against the same rules as the /setup form.
+ *
+ * Refuses to run against any non-localhost DATABASE_URL or NODE_ENV=production.
  *
  * Note: because it creates an admin, the first-run /setup flow is skipped.
  *
@@ -24,6 +27,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { hashPassword } from "better-auth/crypto";
 import { PrismaClient } from "../src/generated/prisma/client";
 import { generateInitials } from "../src/lib/initials";
+import { signUpAdminSchema } from "../src/lib/schema/admin";
 
 if (process.env.NODE_ENV === "production") {
   throw new Error("Refusing to seed dev credentials with NODE_ENV=production.");
@@ -34,26 +38,28 @@ if (!connectionString) {
   throw new Error("DATABASE_URL is not set. Configure .env before running.");
 }
 
+// The seed creates known-password accounts, so only ever run it against a local DB.
+const dbHost = new URL(connectionString).hostname;
+if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(dbHost)) {
+  throw new Error(`Refusing to seed non-local database host "${dbHost}".`);
+}
+
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
 
 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-const SEED_USERS = [
-  {
-    role: "admin",
-    name: "Admin User",
-    username: "admin",
-    email: "admin@example.com",
-    password: process.env.SEED_ADMIN_PASSWORD ?? "Admin123!",
-  },
-  {
-    role: "user",
-    name: "Demo User",
-    username: "demo",
-    email: "demo@example.com",
-    password: process.env.SEED_USER_PASSWORD ?? "Demo1234!",
-  },
-] as const;
+const parsedAdmin = signUpAdminSchema.safeParse({
+  name: "Admin",
+  username: process.env.SEED_ADMIN_USERNAME ?? "admin",
+  email: process.env.SEED_ADMIN_EMAIL ?? "admin@example.com",
+  password: process.env.SEED_ADMIN_PASSWORD ?? "Admin123!",
+  matchPassword: process.env.SEED_ADMIN_PASSWORD ?? "Admin123!",
+});
+if (!parsedAdmin.success) {
+  const problems = parsedAdmin.error.issues.map((i) => `  - ${i.message}`).join("\n");
+  throw new Error(`Invalid SEED_ADMIN_* values:\n${problems}`);
+}
+const ADMIN = parsedAdmin.data;
 
 /** Today at the given local time, shifted by `dayOffset` days. */
 function at(hour: number, minute = 0, dayOffset = 0): Date {
@@ -63,26 +69,27 @@ function at(hour: number, minute = 0, dayOffset = 0): Date {
   return d;
 }
 
-async function seedUser(seed: (typeof SEED_USERS)[number]) {
-  const { password, ...profile } = seed;
+async function seedAdmin() {
   const data = {
-    name: profile.name,
-    email: profile.email,
-    username: profile.username,
-    displayUsername: profile.username,
-    userInitials: generateInitials(profile.name, profile.username),
-    role: profile.role,
+    name: ADMIN.name,
+    email: ADMIN.email,
+    // Better Auth's username plugin stores `username` lowercased and keeps the
+    // original casing in `displayUsername`.
+    username: ADMIN.username.toLowerCase(),
+    displayUsername: ADMIN.username,
+    userInitials: generateInitials(ADMIN.name, ADMIN.username),
+    role: "admin",
     emailVerified: true,
   };
 
   const user = await prisma.user.upsert({
-    where: { email: profile.email },
+    where: { email: ADMIN.email },
     update: data,
     create: { id: randomUUID(), ...data },
   });
 
   // Email/password credential lives on the `account` row (providerId "credential").
-  const hash = await hashPassword(password);
+  const hash = await hashPassword(ADMIN.password);
   const account = await prisma.account.findFirst({
     where: { userId: user.id, providerId: "credential" },
   });
@@ -106,7 +113,7 @@ async function seedUser(seed: (typeof SEED_USERS)[number]) {
     create: { id: user.id, timezone: timeZone },
   });
 
-  console.log(`  ✓ ${profile.role.padEnd(5)} ${profile.email}  (username: ${profile.username})`);
+  console.log(`  ✓ admin ${ADMIN.email}  (username: ${ADMIN.username})`);
   return user;
 }
 
@@ -152,18 +159,15 @@ async function seedEvents(userId: string) {
       create: { uid, ...e, timeZone, userId },
     });
   }
-  console.log(`  ✓ ${events.length} events for the demo user`);
+  console.log(`  ✓ ${events.length} events for the admin`);
 }
 
 async function main() {
   console.log("Seeding…");
-  const [, demo] = await Promise.all(SEED_USERS.map(seedUser));
-  await seedEvents(demo.id);
+  const admin = await seedAdmin();
+  await seedEvents(admin.id);
 
-  console.log("\nSign in with (dev only):");
-  for (const u of SEED_USERS) {
-    console.log(`  ${u.username} / ${u.email}  →  ${u.password}`);
-  }
+  console.log(`\nSign in (dev only): ${ADMIN.username} / ${ADMIN.email}  →  ${ADMIN.password}`);
 }
 
 main()
