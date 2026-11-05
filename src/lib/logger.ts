@@ -9,12 +9,22 @@ const globalForLogger = globalThis as unknown as { logger?: Logger };
 const isProduction = process.env.NODE_ENV === "production";
 const level = process.env.LOG_LEVEL ?? (isProduction ? "info" : "debug");
 
+// Pino only serializes Error objects (message, type, stack) under the key `err`;
+// under any other key an Error is logged as `{}` and the cause is lost. This
+// codebase logs them as `{ error }`, so register the serializer for both keys.
+// Non-Error values (strings, plain objects) pass through unchanged.
+export const logSerializers = {
+  err: pino.stdSerializers.err,
+  error: pino.stdSerializers.err,
+};
+
 // Production: structured JSON to stdout (Docker/log shippers parse this).
 // Development: pretty, colorized output via the pino-pretty transport.
 export const logger: Logger =
   globalForLogger.logger ??
   pino({
     level,
+    serializers: logSerializers,
     ...(isProduction
       ? {}
       : {
