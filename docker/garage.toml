@@ -1,0 +1,16 @@
+# Garage (S3-compatible object storage) — single-node development config.
+# Secrets are NOT stored here: GARAGE_RPC_SECRET is injected via the environment
+# (see compose.yaml / .env). replication_factor = 1 means no redundancy, which is
+# right for a one-node dev setup and wrong for anything you can't afford to lose.
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+db_engine = "lmdb"
+
+replication_factor = 1
+
+rpc_bind_addr = "[::]:3901"
+rpc_public_addr = "127.0.0.1:3901"
+
+[s3_api]
+s3_region = "us-east-1"
+api_bind_addr = "[::]:3900"

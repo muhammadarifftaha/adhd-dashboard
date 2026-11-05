@@ -1,6 +1,6 @@
 # Local development services.
 # Development only: the app runs on the host via `next dev`, and this stack
-# provides its backing services (`db`, `minio`). Variable values are read from `.env`.
+# provides its backing services (`db`, `garage`). Variable values are read from `.env`.
 services:
   db:
     image: postgres:17-alpine
@@ -24,25 +24,33 @@ services:
       timeout: 5s
       retries: 10
 
-  # S3-compatible object storage for files/images (avatars, attachments).
-  # The app talks to it over the S3 API, so the same code targets AWS S3 / R2
-  # if this ever moves off local dev.
-  minio:
-    image: minio/minio
-    container_name: adhd-dashboard-minio
+  # S3-compatible object storage for files/images (avatars, attachments), using
+  # Garage (https://garagehq.deuxfleurs.fr). The app talks to it over the S3 API,
+  # so the same code targets AWS S3 / R2 if this ever moves off local dev.
+  # First run needs one-time setup (cluster layout, bucket, access key):
+  # `pnpm storage:init` does it idempotently, and `pnpm db:up` calls it for you.
+  garage:
+    image: dxflrs/garage:v2.5.0
+    container_name: adhd-dashboard-garage
     restart: unless-stopped
-    command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?set GARAGE_RPC_SECRET in .env (openssl rand -hex 32)}
+    volumes:
+      - ./docker/garage.toml:/etc/garage.toml:ro
+      - garage_meta:/var/lib/garage/meta
+      - garage_data:/var/lib/garage/data
     ports:
       # Loopback only, mirroring `db`: reachable from the host (where `next dev`
-      # runs) but never the LAN. 9000 = S3 API, 9001 = web console.
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
-    volumes:
-      - minio_data:/data
+      # runs) but never the LAN. 3900 = S3 API. (RPC 3901 stays internal.)
+      - "127.0.0.1:3900:3900"
+    healthcheck:
+      # The image has no shell, so call the binary directly.
+      test: ["CMD", "/garage", "status"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
 volumes:
   db_data:
-  minio_data:
+  garage_meta:
+  garage_data:

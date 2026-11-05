@@ -20,7 +20,7 @@ const serverEnv: Record<string, string> = {
   EMAIL_FROM: process.env.EMAIL_FROM ?? "test@example.com",
   // Object storage isn't exercised by the auth flows; dummy values keep any
   // import-time guards happy.
-  S3_ENDPOINT: process.env.S3_ENDPOINT ?? "http://localhost:9000",
+  S3_ENDPOINT: process.env.S3_ENDPOINT ?? "http://localhost:3900",
   S3_REGION: process.env.S3_REGION ?? "us-east-1",
   S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID ?? "test",
   S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY ?? "testsecret",

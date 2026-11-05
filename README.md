@@ -21,7 +21,7 @@ finishing) tasks rewarding.
   is provisioned through a guided setup flow (or the `prisma db seed` script).
 - **Account settings** — change email (with re-verification), username, and password,
   and toggle 2FA — all from the profile dropdown.
-- **Profile** — editable display name and avatar, uploaded to self-hosted MinIO object
+- **Profile** — editable display name and avatar, uploaded to self-hosted S3-compatible (Garage) object
   storage, with auto-generated initials as a fallback.
 - **Transactional email** — verification, password-reset, email-change, and
   username-changed messages, authored with [React Email](https://react.email) and
@@ -49,7 +49,7 @@ finishing) tasks rewarding.
 | Database       | PostgreSQL                                                                   |
 | ORM            | [Prisma 7](https://www.prisma.io) (with the `pg` driver adapter)             |
 | Auth           | [Better Auth](https://www.better-auth.com) (email + password, 2FA, sessions) |
-| Object storage | [MinIO](https://min.io) (S3-compatible), for avatars & uploads               |
+| Object storage | [Garage](https://garagehq.deuxfleurs.fr) (S3-compatible), for avatars & uploads |
 | Email          | [Resend](https://resend.com) + [React Email](https://react.email)            |
 | Deployment     | Docker Compose, self-hosted, exposed via Cloudflare Tunnel                   |
 
@@ -71,7 +71,7 @@ managed cloud services required. The intended runtime topology:
             │                │ ─────▶ │  PostgreSQL  │
             │  Next.js app   │        └──────────────┘
             │  (standalone)  │        ┌──────────────┐
-            │                │ ─────▶ │  MinIO (S3)  │
+            │                │ ─────▶ │  Garage (S3) │
             └────────────────┘        └──────────────┘
 ```
 
