@@ -1,11 +1,10 @@
 import { prisma } from "@/lib/db";
-import { sendReminderEmail } from "@/lib/email";
 import { logger } from "@/lib/logger";
 import { MAX_REMINDER_ATTEMPTS } from "@/lib/schema/reminder";
 
 const BATCH_SIZE = 50;
 // A reminder left in SENDING longer than this is assumed to belong to a process
-// that died mid-send, and is claimed again.
+// that died mid-delivery, and is claimed again.
 const STALE_CLAIM_MINUTES = 5;
 
 type Claimed = {
@@ -20,7 +19,7 @@ type Claimed = {
 /**
  * Atomically claim up to BATCH_SIZE due reminders by flipping them to SENDING.
  * `FOR UPDATE SKIP LOCKED` means overlapping ticks (or a future second instance)
- * never claim the same row, so nothing is sent twice.
+ * never claim the same row, so nothing is delivered twice.
  *
  * The columns are `timestamp without time zone` holding UTC, so compare against
  * `now() AT TIME ZONE 'UTC'` — a bare `now()` would be reinterpreted in whatever
@@ -45,19 +44,9 @@ async function claimDue(): Promise<Claimed[]> {
   `;
 }
 
-/** The scheduled time as the user would read it, in their own zone (UTC if unknown). */
-function formatWhen(date: Date, timeZone: string): string {
-  const options: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
-  try {
-    return new Intl.DateTimeFormat("en", { ...options, timeZone }).format(date);
-  } catch {
-    // A bad stored zone id must not stop the reminder from going out.
-    return new Intl.DateTimeFormat("en", { ...options, timeZone: "UTC" }).format(date);
-  }
-}
-
 export type ScanResult = {
   claimed: number;
+  /** Delivered: the in-app notification was created and the reminder marked SENT. */
   sent: number;
   /** Failed this time but will be tried again. */
   retried: number;
@@ -66,9 +55,13 @@ export type ScanResult = {
 };
 
 /**
- * Deliver every reminder that is due. Safe to call on any schedule and from
- * several processes at once. A failed send returns the reminder to PENDING until
+ * Deliver every reminder that is due, as an in-app notification (the header bell
+ * and, while the app is open, a browser notification). Safe to call on any
+ * schedule and from several processes at once. If delivery fails (e.g. the
+ * database is briefly unavailable) the reminder returns to PENDING until
  * MAX_REMINDER_ATTEMPTS is reached, then it is marked FAILED.
+ *
+ * Email is deliberately not part of this: it will return as an opt-in channel.
  */
 export async function scanDueReminders(): Promise<ScanResult> {
   const log = logger.child({ function: "scanDueReminders", module: "reminders" });
@@ -76,37 +69,12 @@ export async function scanDueReminders(): Promise<ScanResult> {
 
   const due = await claimDue();
   result.claimed = due.length;
-  if (due.length === 0) return result;
-
-  const users = await prisma.user.findMany({
-    where: { id: { in: [...new Set(due.map((r) => r.userId))] } },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      userSettings: { select: { timezone: true } },
-    },
-  });
-  const userById = new Map(users.map((u) => [u.id, u]));
 
   for (const reminder of due) {
     try {
-      const user = userById.get(reminder.userId);
-      if (!user) throw new Error("Reminder owner not found");
-
-      await sendReminderEmail(
-        user.email,
-        {
-          title: reminder.title,
-          body: reminder.body,
-          whenLabel: formatWhen(reminder.remindAt, user.userSettings?.timezone ?? "UTC"),
-        },
-        user.name,
-      );
-
       // Guarded on SENDING so a stale-claim reclaim by another process can't be
-      // overwritten. The in-app notification is created in the same transaction,
-      // and only if this scan actually made the transition, so it can't duplicate.
+      // overwritten. The notification is created in the same transaction, and
+      // only if this scan actually made the transition, so it can't duplicate.
       await prisma.$transaction(async (tx) => {
         const { count } = await tx.reminder.updateMany({
           where: { id: reminder.id, status: "SENDING" },
@@ -130,26 +98,13 @@ export async function scanDueReminders(): Promise<ScanResult> {
         { error, reminderId: reminder.id, attempts: reminder.attempts, exhausted },
         "Failed to deliver reminder",
       );
-      await prisma
-        .$transaction(async (tx) => {
-          const { count } = await tx.reminder.updateMany({
-            where: { id: reminder.id, status: "SENDING" },
-            data: { status: exhausted ? "FAILED" : "PENDING" },
-          });
-          // The email never went out, but the in-app inbox still can say so.
-          if (exhausted && count > 0) {
-            await tx.notification.create({
-              data: {
-                userId: reminder.userId,
-                type: "reminder",
-                title: reminder.title,
-                body: "Couldn't send the email for this reminder.",
-              },
-            });
-          }
+      await prisma.reminder
+        .updateMany({
+          where: { id: reminder.id, status: "SENDING" },
+          data: { status: exhausted ? "FAILED" : "PENDING" },
         })
         .catch((updateError) =>
-          log.error({ updateError, reminderId: reminder.id }, "Failed to record delivery failure"),
+          log.error({ error: updateError, reminderId: reminder.id }, "Failed to record delivery failure"),
         );
       if (exhausted) result.failed++;
       else result.retried++;

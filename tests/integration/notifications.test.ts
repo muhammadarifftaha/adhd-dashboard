@@ -6,10 +6,8 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
 } from "@/components/notifications/actions";
-import * as email from "@/lib/email";
 import { scanDueReminders } from "@/lib/reminders/scan";
 import { NOTIFICATION_LIST_LIMIT } from "@/lib/schema/notification";
-import { MAX_REMINDER_ATTEMPTS } from "@/lib/schema/reminder";
 
 import { prisma } from "../helpers/db";
 import { signedInUser } from "../helpers/factories";
@@ -169,10 +167,10 @@ describe("reminder scan creates notifications", () => {
     expect(await prisma.notification.count({ where: { userId: user.id } })).toBe(1);
   });
 
-  it("creates nothing while a failed send is still going to be retried", async () => {
+  it("creates nothing while a failed delivery is still going to be retried", async () => {
     const user = await signInAs("ivy");
     await dueReminder(user.id);
-    const spy = vi.spyOn(email, "sendReminderEmail").mockRejectedValue(new Error("smtp down"));
+    const spy = vi.spyOn(prisma, "$transaction").mockRejectedValueOnce(new Error("db blip"));
     try {
       await scanDueReminders(); // attempt 1 of MAX → back to PENDING
     } finally {
@@ -180,30 +178,5 @@ describe("reminder scan creates notifications", () => {
     }
 
     expect(await prisma.notification.count()).toBe(0);
-  });
-
-  it("notifies once, saying the email failed, when the last attempt fails", async () => {
-    const user = await signInAs("ivy");
-    await prisma.reminder.create({
-      data: {
-        userId: user.id,
-        title: "Pay rent",
-        remindAt: new Date(Date.now() - 60_000),
-        attempts: MAX_REMINDER_ATTEMPTS - 1, // the next scan is the last attempt
-      },
-    });
-    const spy = vi.spyOn(email, "sendReminderEmail").mockRejectedValue(new Error("smtp down"));
-    try {
-      await scanDueReminders();
-    } finally {
-      spy.mockRestore();
-    }
-
-    const rows = await prisma.notification.findMany({ where: { userId: user.id } });
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      title: "Pay rent",
-      body: "Couldn't send the email for this reminder.",
-    });
   });
 });

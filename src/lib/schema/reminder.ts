@@ -2,14 +2,14 @@ import * as z from "zod";
 
 export const REMINDER_STATUSES = [
   "PENDING",
-  "SENDING", // claimed by the scan, send in flight
-  "SENT",
+  "SENDING", // claimed by the scan, delivery in flight
+  "SENT", // delivered as an in-app notification
   "CANCELLED",
   "FAILED",
 ] as const;
 export type ReminderStatus = (typeof REMINDER_STATUSES)[number];
 
-// A user can't pile up unbounded pending reminders (each one is a future email).
+// A user can't pile up unbounded pending reminders (each one is a future notification).
 export const MAX_PENDING_REMINDERS = 100;
 
 // Delivery attempts before a reminder is given up on and marked FAILED.

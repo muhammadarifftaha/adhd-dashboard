@@ -164,12 +164,13 @@ model Event {
   @@map("event")
 }
 
-// A one-off reminder, delivered by email once `remindAt` passes. A background
-// scan claims due PENDING rows (FOR UPDATE SKIP LOCKED) and sends them.
+// A one-off reminder, delivered as an in-app notification once `remindAt` passes.
+// A background scan claims due PENDING rows (FOR UPDATE SKIP LOCKED) and delivers
+// them. (Email is not a reminder channel; it may return later as an opt-in.)
 //
 // Lifecycle: PENDING -> SENDING (claimed by the scan) -> SENT. The user can CANCEL a
-// PENDING one. A failed send returns the row to PENDING until `attempts` is
-// exhausted, then it becomes FAILED. A row stuck in SENDING (process died mid-send)
+// PENDING one. A failed delivery returns the row to PENDING until `attempts` is
+// exhausted, then it becomes FAILED. A row stuck in SENDING (process died mid-delivery)
 // is reclaimed after a timeout.
 model Reminder {
   id          String    @id @default(cuid())

@@ -3,7 +3,7 @@ import { scanDueReminders } from "@/lib/reminders/scan";
 
 // How often to look for due reminders. Reminders fire within this window of
 // their time. Set REMINDER_SCAN_INTERVAL_MS=0 to disable the scanner entirely
-// (e.g. on a replica that shouldn't send mail).
+// (e.g. on a replica that shouldn't deliver reminders).
 const DEFAULT_INTERVAL_MS = 30_000;
 const intervalMs = Number(process.env.REMINDER_SCAN_INTERVAL_MS ?? DEFAULT_INTERVAL_MS);
 

@@ -11,7 +11,7 @@ import { cancelReminder, createReminder, listReminders } from "@components/remin
 import { cn } from "@lib/utils";
 import type { ReminderDTO, ReminderStatus } from "@lib/schema/reminder";
 
-// Delivery happens server-side on a timer, so poll to flip a reminder to "Sent"
+// Delivery happens server-side on a timer, so poll to flip a reminder to "Delivered"
 // on screen without a manual refresh.
 const REFRESH_MS = 30_000;
 
@@ -21,9 +21,9 @@ const WHEN_FORMAT = "EEE d MMM, h:mm a";
 const isUpcoming = (status: ReminderStatus) => status === "PENDING" || status === "SENDING";
 
 const STATUS_LABEL: Partial<Record<ReminderStatus, string>> = {
-  SENT: "Sent",
+  SENT: "Delivered",
   CANCELLED: "Cancelled",
-  FAILED: "Failed to send",
+  FAILED: "Failed",
 };
 
 // Default the form to the top of the next hour, in the browser's local zone.
@@ -92,7 +92,7 @@ export default function RemindersWidget() {
     try {
       const result = await cancelReminder(reminder.id);
       if (result?.error) toast.error(result.error);
-      await load(); // also reflects "already sent" if it fired in the meantime
+      await load(); // also reflects "already delivered" if it fired in the meantime
     } finally {
       setCancelling(null);
     }
@@ -160,7 +160,7 @@ export default function RemindersWidget() {
                   <p className="text-xs text-muted-foreground">
                     {format(parseISO(reminder.remindAt), WHEN_FORMAT)}
                     {STATUS_LABEL[reminder.status] && ` · ${STATUS_LABEL[reminder.status]}`}
-                    {reminder.status === "SENDING" && " · Sending…"}
+                    {reminder.status === "SENDING" && " · Delivering…"}
                   </p>
                 </div>
                 {reminder.status === "PENDING" && (

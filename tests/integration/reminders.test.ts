@@ -5,7 +5,6 @@ import {
   createReminder,
   listReminders,
 } from "@/components/reminders/actions";
-import * as email from "@/lib/email";
 import { scanDueReminders } from "@/lib/reminders/scan";
 import { MAX_PENDING_REMINDERS, MAX_REMINDER_ATTEMPTS } from "@/lib/schema/reminder";
 
@@ -200,7 +199,7 @@ describe("reminder actions", () => {
 });
 
 describe("scanDueReminders", () => {
-  it("sends a due reminder, marks it SENT, and records the delivery time", async () => {
+  it("delivers a due reminder as an in-app notification and marks it SENT", async () => {
     const user = await signInAs("ivy");
     const reminder = await insertReminder(user.id, { title: "Stand up", body: "Stretch" });
 
@@ -212,9 +211,23 @@ describe("scanDueReminders", () => {
     expect(row.deliveredAt).not.toBeNull();
     expect(row.attempts).toBe(1);
 
-    const sent = sentEmails().filter((e) => e.kind === "reminder");
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ to: "ivy@example.com", title: "Stand up", body: "Stretch" });
+    const notifications = await prisma.notification.findMany({ where: { userId: user.id } });
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]).toMatchObject({
+      type: "reminder",
+      title: "Stand up",
+      body: "Stretch",
+      readAt: null,
+    });
+  });
+
+  it("does not send any email: email is not a reminder channel", async () => {
+    const user = await signInAs("ivy");
+    await insertReminder(user.id);
+
+    await scanDueReminders();
+
+    expect(sentEmails().filter((e) => e.kind === "reminder")).toHaveLength(0);
   });
 
   it("ignores reminders that are not due or not pending", async () => {
@@ -224,43 +237,47 @@ describe("scanDueReminders", () => {
     await insertReminder(user.id, { title: "already sent", status: "SENT" });
 
     expect(await scanDueReminders()).toEqual({ claimed: 0, sent: 0, retried: 0, failed: 0 });
-    expect(sentEmails().filter((e) => e.kind === "reminder")).toHaveLength(0);
+    expect(await prisma.notification.count()).toBe(0);
   });
 
-  it("never sends the same reminder twice when scans overlap", async () => {
+  it("never delivers the same reminder twice when scans overlap", async () => {
     const user = await signInAs("ivy");
     await insertReminder(user.id, { title: "once only" });
 
     const results = await Promise.all([scanDueReminders(), scanDueReminders(), scanDueReminders()]);
 
     expect(results.reduce((n, r) => n + r.sent, 0)).toBe(1);
-    expect(sentEmails().filter((e) => e.kind === "reminder")).toHaveLength(1);
+    expect(await prisma.notification.count({ where: { userId: user.id } })).toBe(1);
   });
 
-  it("returns a failed send to PENDING, then gives up with FAILED after the last attempt", async () => {
+  it("returns a failed delivery to PENDING, then gives up with FAILED after the last attempt", async () => {
     const user = await signInAs("ivy");
     const reminder = await insertReminder(user.id);
-    const spy = vi.spyOn(email, "sendReminderEmail").mockRejectedValue(new Error("smtp down"));
+    // Make only the delivery transaction fail (as if the database blipped).
+    const spy = vi.spyOn(prisma, "$transaction");
 
     try {
       for (let attempt = 1; attempt < MAX_REMINDER_ATTEMPTS; attempt++) {
+        spy.mockRejectedValueOnce(new Error("db blip"));
         expect(await scanDueReminders()).toMatchObject({ retried: 1, failed: 0 });
         const row = await prisma.reminder.findUniqueOrThrow({ where: { id: reminder.id } });
         expect(row).toMatchObject({ status: "PENDING", attempts: attempt });
       }
 
+      spy.mockRejectedValueOnce(new Error("db blip"));
       expect(await scanDueReminders()).toMatchObject({ retried: 0, failed: 1 });
       const row = await prisma.reminder.findUniqueOrThrow({ where: { id: reminder.id } });
       expect(row).toMatchObject({ status: "FAILED", attempts: MAX_REMINDER_ATTEMPTS });
 
-      // A FAILED reminder is final: further scans leave it alone.
+      // A FAILED reminder is final: further scans leave it alone, and nothing was delivered.
       expect(await scanDueReminders()).toMatchObject({ claimed: 0 });
+      expect(await prisma.notification.count()).toBe(0);
     } finally {
       spy.mockRestore();
     }
   });
 
-  it("reclaims a reminder stuck in SENDING from a crashed process, but not a fresh claim", async () => {
+  it("recovers a reminder stuck in SENDING from a crashed process, but not a fresh claim", async () => {
     const user = await signInAs("ivy");
     const stale = await insertReminder(user.id, { title: "stale", status: "SENDING", attempts: 1 });
     const fresh = await insertReminder(user.id, { title: "fresh", status: "SENDING", attempts: 1 });
@@ -274,22 +291,5 @@ describe("scanDueReminders", () => {
     expect(result).toMatchObject({ claimed: 1, sent: 1 });
     expect(await statusOf(stale.id)).toBe("SENT");
     expect(await statusOf(fresh.id)).toBe("SENDING");
-  });
-
-  it("formats the scheduled time in the owner's time zone", async () => {
-    const user = await signInAs("ivy");
-    await prisma.userSettings.upsert({
-      where: { id: user.id },
-      update: { timezone: "Asia/Kuala_Lumpur" },
-      create: { id: user.id, timezone: "Asia/Kuala_Lumpur" },
-    });
-    // 01:00 UTC is 9:00 AM in Kuala Lumpur (UTC+8, no DST).
-    await insertReminder(user.id, { remindAt: new Date("2020-01-01T01:00:00Z") });
-
-    await scanDueReminders();
-
-    const [sent] = sentEmails().filter((e) => e.kind === "reminder");
-    expect(sent.whenLabel).toMatch(/Jan 1, 2020/);
-    expect(sent.whenLabel).toMatch(/9:00\sAM/);
   });
 });
