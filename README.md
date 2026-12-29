@@ -28,7 +28,7 @@ finishing) tasks rewarding.
   - **General** — theme (system, light or dark), a 12-hour or 24-hour clock for the calendar and
     Today view, and resetting the dashboard layout.
   - **Tasks** — the labels of the four priority and four urgency levels (with a "Revert to
-    default" for each), and adding, editing and deleting your types and tags.
+    default" for each), and your types and tags, each an editable list with its own Save.
   - **Calendar** — the first day of the week (Monday, Sunday or Saturday) and how long a new event
     lasts by default.
   - **Today** — how finely the day view's time grid snaps clicks (5, 10, 15 or 30 minutes).

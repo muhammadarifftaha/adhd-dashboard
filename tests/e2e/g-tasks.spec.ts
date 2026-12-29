@@ -122,12 +122,15 @@ test.describe("tasks widget", () => {
     const types = modal(page).getByRole("region", { name: "Types", exact: true });
     const tags = modal(page).getByRole("region", { name: "Tags", exact: true });
 
-    await types.getByLabel("New type").fill("Dialog-type");
+    // The new row is the last one (other types, made by other tests, may be listed too).
     await types.getByRole("button", { name: "Add type" }).click();
-    await expect(types.getByRole("listitem").filter({ hasText: "Dialog-type" })).toBeVisible();
-    await tags.getByLabel("New tag").fill("dialog-tag");
+    await types.getByRole("textbox").last().fill("Dialog-type");
+    await types.getByRole("button", { name: "Save types" }).click();
+    await expect(page.getByText("Types saved.")).toBeVisible();
     await tags.getByRole("button", { name: "Add tag" }).click();
-    await expect(tags.getByRole("listitem").filter({ hasText: "dialog-tag" })).toBeVisible();
+    await tags.getByRole("textbox").last().fill("dialog-tag");
+    await tags.getByRole("button", { name: "Save tags" }).click();
+    await expect(page.getByText("Tags saved.")).toBeVisible();
     await page.keyboard.press("Escape");
 
     // The widget's filters now offer them, with no task having either.
@@ -143,17 +146,16 @@ test.describe("tasks widget", () => {
     await dialog(page).getByRole("button", { name: "Save" }).click();
     await expect(dialog(page)).toHaveCount(0);
     await openTasksSettings(page);
-    // Still one "Dialog-type" (other types, made by other tests, may be listed too).
-    await expect(
-      modal(page)
-        .getByRole("region", { name: "Types", exact: true })
-        .getByRole("listitem")
-        .filter({ hasText: /dialog-type/i }),
-    ).toHaveCount(1);
+    // Still one "Dialog-type".
+    await expect(types.getByRole("button", { name: /^delete type dialog-type$/i })).toHaveCount(1);
 
     // Clean up so other specs start with none.
-    await modal(page).getByRole("button", { name: "Delete type Dialog-type" }).click();
-    await modal(page).getByRole("button", { name: "Delete tag dialog-tag" }).click();
+    await types.getByRole("button", { name: "Delete type Dialog-type" }).click();
+    await types.getByRole("button", { name: "Save types" }).click();
+    await expect(types.getByRole("button", { name: "Save types" })).toBeDisabled();
+    await tags.getByRole("button", { name: "Delete tag dialog-tag" }).click();
+    await tags.getByRole("button", { name: "Save tags" }).click();
+    await expect(tags.getByRole("button", { name: "Save tags" })).toBeDisabled();
   });
 
   test("offers four priority levels and four urgency levels, up to Maximum and Urgent", async ({ page }) => {

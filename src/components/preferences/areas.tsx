@@ -185,15 +185,15 @@ export function TasksAreas({ data }: { data: TaskData }) {
       />
       <PreferenceArea
         title="Types"
-        description="One category per task, such as Work or Home. Add the ones you need, edit them, or delete the ones you no longer use. A task's own form can add one too."
+        description="One category per task, such as Work or Home. Add, rename or delete them here, then save. A task's own form can add one too."
       >
-        <NameManager kind="type" items={data.types} onChanged={refresh} bare />
+        <NameManager kind="type" items={data.types} onChanged={refresh} />
       </PreferenceArea>
       <PreferenceArea
         title="Tags"
-        description="Labels you can put several of on a task. Add the ones you need, edit them, or delete the ones you no longer use. A task's own form can add one too."
+        description="Labels you can put several of on a task. Add, rename or delete them here, then save. A task's own form can add one too."
       >
-        <NameManager kind="tag" items={data.tags} onChanged={refresh} bare />
+        <NameManager kind="tag" items={data.tags} onChanged={refresh} />
       </PreferenceArea>
     </PreferenceAreas>
   );

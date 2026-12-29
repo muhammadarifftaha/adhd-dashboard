@@ -93,6 +93,70 @@ export function dedupeNames(names: string[]): string[] {
   });
 }
 
+/** The position of the first name that repeats an earlier one, ignoring case; -1 if none does. */
+export function firstRepeat(names: string[]): number {
+  const seen = new Set<string>();
+  return names.findIndex((name) => {
+    const key = name.toLowerCase();
+    if (seen.has(key)) return true;
+    seen.add(key);
+    return false;
+  });
+}
+
+export type NamedKindNoun = "type" | "tag";
+export type NamedItem = { id: string; name: string };
+/** A row of the types or tags editor. `savedId` is missing until the row has been saved. */
+export type NameRow = { savedId?: string; name: string };
+
+export const duplicateNameError = (noun: NamedKindNoun, name: string) =>
+  `You already have a ${noun} called “${name}”.`;
+
+/** What the types and tags editors validate before saving, with a problem shown on its own row. */
+export const nameListSchema = (noun: NamedKindNoun) =>
+  z.object({
+    rows: z
+      .array(z.object({ savedId: z.string().optional(), name: noun === "type" ? typeNameSchema : tagNameSchema }))
+      .superRefine((rows, ctx) => {
+        const repeat = firstRepeat(rows.map((row) => row.name));
+        if (repeat === -1) return;
+        ctx.addIssue({
+          code: "custom",
+          path: [repeat, "name"],
+          message: duplicateNameError(noun, rows[repeat]!.name),
+        });
+      }),
+  });
+
+/**
+ * What to send to the server to turn the `saved` list into the edited `rows`: only the
+ * rows that are new or renamed, and the ids that were taken out. Unchanged rows are left
+ * out so that saving doesn't undo a rename made in another tab.
+ *
+ * A row that was taken out and then typed in again is the same row, not a new one, so the
+ * tasks that have it keep it.
+ */
+export function nameListChanges(saved: NamedItem[], rows: NameRow[]) {
+  const kept = new Set(rows.map((row) => row.savedId));
+  const savedNames = new Map(saved.map((item) => [item.id, item.name]));
+  const gone = new Map(
+    saved.filter((item) => !kept.has(item.id)).map((item) => [item.name.toLowerCase(), item.id]),
+  );
+
+  const items: Array<{ id?: string; name: string }> = [];
+  for (const row of rows) {
+    const name = row.name.trim();
+    let id = row.savedId;
+    if (!id) {
+      id = gone.get(name.toLowerCase());
+      gone.delete(name.toLowerCase());
+    }
+    if (!id) items.push({ name });
+    else if (savedNames.get(id) !== name) items.push({ id, name });
+  }
+  return { items, removed: [...gone.values()] };
+}
+
 /** What the task form submits (create and edit). */
 export const taskFieldsSchema = z.object({
   title: z.string().trim().min(1, "Title is required").max(200),

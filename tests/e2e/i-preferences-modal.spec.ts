@@ -293,41 +293,57 @@ test.describe("preferences as a modal", () => {
       await expect(question(page)).toHaveCount(0); // and now there is nothing to ask about
     });
 
-    test("a half-written type, and a type being edited, count as unsaved", async ({ page }) => {
+    test("types that are added, renamed or deleted but not saved count as unsaved", async ({ page }) => {
       await signIn(page);
       await page.getByRole("link", { name: "Tasks settings" }).click();
       const types = modal(page).getByRole("region", { name: "Types", exact: true });
+      const first = types.getByRole("textbox", { name: "Type 1", exact: true });
+      const save = types.getByRole("button", { name: "Save types" });
+      const close = modal(page).getByRole("button", { name: "Close" });
 
-      await types.getByLabel("New type").fill("Draft");
-      await modal(page).getByRole("button", { name: "Close" }).click();
+      await types.getByRole("button", { name: "Add type" }).click();
+      await first.fill("Draft");
+      await close.click();
       await expect(question(page)).toBeVisible();
       await question(page).getByRole("button", { name: "Discard changes" }).click();
       await expect(page).toHaveURL(onDashboard);
 
       // The draft is gone when it reopens.
       await page.getByRole("link", { name: "Tasks settings" }).click();
-      await expect(types.getByLabel("New type")).toHaveValue("");
+      await expect(types.getByText("You have no types yet.")).toBeVisible();
 
-      // An edit in progress on an existing type counts as well.
-      await types.getByLabel("New type").fill("Modal-type");
+      // Renaming a saved type counts as well.
       await types.getByRole("button", { name: "Add type" }).click();
-      await expect(types.getByRole("listitem").filter({ hasText: "Modal-type" })).toBeVisible();
-      await types.getByRole("button", { name: "Edit type Modal-type" }).click();
-      await types.getByLabel("Edit type", { exact: true }).fill("Changed");
-      await modal(page).getByRole("button", { name: "Close" }).click();
+      await first.fill("Modal-type");
+      await save.click();
+      await expect(page.getByText("Types saved.")).toBeVisible();
+      await expectSaved(save);
+      await first.fill("Changed");
+      await close.click();
+      await expect(question(page)).toBeVisible();
+      await question(page).getByRole("button", { name: "Keep editing" }).click();
+      await expect(first).toHaveValue("Changed");
+
+      // So does taking one out.
+      await types.getByRole("button", { name: "Undo changes" }).click();
+      await expect(first).toHaveValue("Modal-type");
+      await types.getByRole("button", { name: "Delete type Modal-type" }).click();
+      await close.click();
       await expect(question(page)).toBeVisible();
       await question(page).getByRole("button", { name: "Keep editing" }).click();
 
-      // Cancelling the edit puts things back, and then closing is free.
-      await types.getByRole("button", { name: "Cancel" }).click();
-      await modal(page).getByRole("button", { name: "Close" }).click();
+      // Undoing the change means closing is free.
+      await types.getByRole("button", { name: "Undo changes" }).click();
+      await close.click();
       await expect(question(page)).toHaveCount(0);
       await expect(page).toHaveURL(onDashboard);
 
       // Clean up the type this made.
       await page.getByRole("link", { name: "Tasks settings" }).click();
       await types.getByRole("button", { name: "Delete type Modal-type" }).click();
-      await expect(types.getByText("None yet. Add one above.")).toBeVisible();
+      await save.click();
+      await expectSaved(save);
+      await expect(types.getByText("You have no types yet.")).toBeVisible();
     });
 
     test("saved edits are not 'unsaved': closing does not ask", async ({ page }) => {

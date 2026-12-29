@@ -4,16 +4,12 @@ import { listReminders } from "@/components/reminders/actions";
 import {
   addTaskLink,
   createTask,
-  createTaskTag,
-  createTaskType,
   deleteTask,
-  deleteTaskTag,
-  deleteTaskType,
   loadTasks,
   removeTaskLink,
-  renameTaskTag,
-  renameTaskType,
   saveTaskLabels,
+  saveTaskTags,
+  saveTaskTypes,
   setTaskDone,
   updateTask,
 } from "@/components/tasks/actions";
@@ -700,226 +696,6 @@ describe("labelling the priority and urgency levels", () => {
   });
 });
 
-describe("managing types and tags", () => {
-  it("deleting a type leaves its tasks uncategorised", async () => {
-    await signInAs("ivy");
-    const id = await make({ title: "x", type: "Work" });
-    const { types } = await loadTasks();
-
-    expect(await deleteTaskType(types[0]!.id)).toBeUndefined();
-    expect((await find(id)).type).toBeNull();
-    expect((await loadTasks()).types).toEqual([]);
-  });
-
-  it("deleting a tag removes it from tasks", async () => {
-    await signInAs("ivy");
-    const id = await make({ title: "x", tags: ["a", "b"] });
-    const { tags } = await loadTasks();
-
-    expect(await deleteTaskTag(tags.find((t) => t.name === "a")!.id)).toBeUndefined();
-    expect((await find(id)).tags.map((t) => t.name)).toEqual(["b"]);
-  });
-
-  it("cannot delete another user's type or tag", async () => {
-    await signInAs("ivy");
-    await make({ title: "x", type: "Work", tags: ["a"] });
-    const { types, tags } = await loadTasks();
-    await signInAs("max");
-
-    expect(await deleteTaskType(types[0]!.id)).toEqual({ error: "Type not found." });
-    expect(await deleteTaskTag(tags[0]!.id)).toEqual({ error: "Tag not found." });
-    switchTo("ivy");
-    expect((await loadTasks()).types).toHaveLength(1);
-  });
-});
-
-describe("managing types and tags on their own", () => {
-  const typeNames = async () => (await loadTasks()).types.map((t) => t.name);
-  const tagNames = async () => (await loadTasks()).tags.map((t) => t.name);
-
-  it("adds a type and a tag without any task to put them on", async () => {
-    await signInAs("ivy");
-
-    expect(await createTaskType({ name: "  Errands " })).toBeUndefined();
-    expect(await createTaskTag({ name: "deep-focus" })).toBeUndefined();
-
-    const data = await loadTasks();
-    expect(data.tasks).toEqual([]);
-    expect(data.types.map((t) => t.name)).toEqual(["Errands"]);
-    expect(data.tags.map((t) => t.name)).toEqual(["deep-focus"]);
-  });
-
-  it("is the same type a task gets when it names one later, whatever the case", async () => {
-    await signInAs("ivy");
-    await createTaskType({ name: "Work" });
-    await createTaskTag({ name: "urgent" });
-
-    const id = await make({ title: "t", type: "work", tags: ["URGENT"] });
-
-    expect(await typeNames()).toEqual(["Work"]); // not duplicated
-    expect(await tagNames()).toEqual(["urgent"]);
-    const task = await find(id);
-    expect(task.type?.name).toBe("Work");
-    expect(task.tags.map((t) => t.name)).toEqual(["urgent"]);
-  });
-
-  it("refuses a second one that differs only by case, and keeps the first", async () => {
-    await signInAs("ivy");
-    await createTaskType({ name: "Work" });
-    await createTaskTag({ name: "Home" });
-
-    expect(await createTaskType({ name: "work" })).toEqual({ error: "You already have a type called “work”." });
-    expect(await createTaskType({ name: " WORK " })).toEqual({ error: "You already have a type called “WORK”." });
-    expect(await createTaskTag({ name: "home" })).toEqual({ error: "You already have a tag called “home”." });
-    expect(await typeNames()).toEqual(["Work"]);
-    expect(await tagNames()).toEqual(["Home"]);
-  });
-
-  it("keeps types and tags apart: the same word can be both", async () => {
-    await signInAs("ivy");
-    expect(await createTaskType({ name: "Home" })).toBeUndefined();
-    expect(await createTaskTag({ name: "Home" })).toBeUndefined();
-  });
-
-  it("lets two people each have a type with the same name", async () => {
-    await signInAs("ivy");
-    await createTaskType({ name: "Work" });
-    await signInAs("max");
-    expect(await createTaskType({ name: "Work" })).toBeUndefined();
-    expect(await typeNames()).toEqual(["Work"]);
-    switchTo("ivy");
-    expect(await typeNames()).toEqual(["Work"]);
-  });
-
-  it.each([
-    ["type", createTaskType, { name: "" }, "Enter a type"],
-    ["type", createTaskType, { name: "   " }, "Enter a type"],
-    ["type", createTaskType, { name: "x".repeat(41) }, "Keep types to 40 characters"],
-    ["tag", createTaskTag, { name: "" }, "Enter a tag"],
-    ["tag", createTaskTag, { name: "x".repeat(31) }, "Keep tags to 30 characters"],
-  ])("rejects an invalid %s (%j)", async (_kind, action, input, message) => {
-    await signInAs("ivy");
-    expect(await action(input)).toEqual({ error: message });
-    expect((await loadTasks()).types).toEqual([]);
-    expect((await loadTasks()).tags).toEqual([]);
-  });
-
-  it.each([[{}], [null], ["Work"], [{ name: 5 }]])("rejects malformed input %j", async (input) => {
-    await signInAs("ivy");
-    expect(await createTaskType(input)).toHaveProperty("error");
-    expect(await createTaskTag(input)).toHaveProperty("error");
-  });
-
-  it("stops at the limit for types and for tags", async () => {
-    const user = await signInAs("ivy");
-    await prisma.taskType.createMany({
-      data: Array.from({ length: MAX_TASK_TYPES }, (_, i) => ({ userId: user.id, name: `type-${i}` })),
-    });
-    await prisma.taskTag.createMany({
-      data: Array.from({ length: MAX_TASK_TAGS }, (_, i) => ({ userId: user.id, name: `tag-${i}` })),
-    });
-
-    expect(await createTaskType({ name: "one too many" })).toEqual({
-      error: `You can have at most ${MAX_TASK_TYPES} types.`,
-    });
-    expect(await createTaskTag({ name: "one too many" })).toEqual({
-      error: `You can have at most ${MAX_TASK_TAGS} tags.`,
-    });
-  });
-
-  it("makes only one when the same new type is added many times at once", async () => {
-    const user = await signInAs("ivy");
-    const results = await Promise.all(Array.from({ length: 10 }, () => createTaskType({ name: "Work" })));
-
-    expect(results.filter((r) => r === undefined)).toHaveLength(1);
-    expect(results.filter((r) => r && "error" in r)).toHaveLength(9);
-    expect(await prisma.taskType.count({ where: { userId: user.id } })).toBe(1);
-  });
-
-  it("renames a type, and every task that has it shows the new name", async () => {
-    await signInAs("ivy");
-    const id = await make({ title: "t", type: "Wrk", tags: ["urgnt"] });
-    const { types, tags } = await loadTasks();
-
-    expect(await renameTaskType(types[0]!.id, { name: " Work " })).toBeUndefined();
-    expect(await renameTaskTag(tags[0]!.id, { name: "urgent" })).toBeUndefined();
-
-    const task = await find(id);
-    expect(task.type).toEqual({ id: types[0]!.id, name: "Work" }); // same type, new name
-    expect(task.tags).toEqual([{ id: tags[0]!.id, name: "urgent" }]);
-  });
-
-  it("allows changing only the case of a name, or saving it unchanged", async () => {
-    await signInAs("ivy");
-    await createTaskType({ name: "work" });
-    const [type] = (await loadTasks()).types;
-
-    expect(await renameTaskType(type!.id, { name: "Work" })).toBeUndefined();
-    expect(await typeNames()).toEqual(["Work"]);
-    expect(await renameTaskType(type!.id, { name: "Work" })).toBeUndefined();
-  });
-
-  it("refuses to rename onto another one that already has that name", async () => {
-    await signInAs("ivy");
-    await createTaskType({ name: "Work" });
-    await createTaskType({ name: "Home" });
-    await createTaskTag({ name: "a" });
-    await createTaskTag({ name: "b" });
-    const { types, tags } = await loadTasks();
-    const home = types.find((t) => t.name === "Home")!;
-    const b = tags.find((t) => t.name === "b")!;
-
-    expect(await renameTaskType(home.id, { name: "work" })).toEqual({ error: "You already have a type called “work”." });
-    expect(await renameTaskTag(b.id, { name: "A" })).toEqual({ error: "You already have a tag called “A”." });
-    expect((await typeNames()).sort()).toEqual(["Home", "Work"]);
-    expect((await tagNames()).sort()).toEqual(["a", "b"]);
-  });
-
-  it("validates a rename like a new one", async () => {
-    await signInAs("ivy");
-    await createTaskType({ name: "Work" });
-    await createTaskTag({ name: "a" });
-    const { types, tags } = await loadTasks();
-
-    expect(await renameTaskType(types[0]!.id, { name: " " })).toEqual({ error: "Enter a type" });
-    expect(await renameTaskTag(tags[0]!.id, { name: "x".repeat(31) })).toEqual({ error: "Keep tags to 30 characters" });
-    expect(await renameTaskType(types[0]!.id, null)).toHaveProperty("error");
-    expect(await typeNames()).toEqual(["Work"]);
-  });
-
-  it("cannot rename someone else's, or one that doesn't exist", async () => {
-    await signInAs("ivy");
-    await createTaskType({ name: "Work" });
-    await createTaskTag({ name: "a" });
-    const { types, tags } = await loadTasks();
-    await signInAs("max");
-
-    expect(await renameTaskType(types[0]!.id, { name: "Hijacked" })).toEqual({ error: "Type not found." });
-    expect(await renameTaskTag(tags[0]!.id, { name: "Hijacked" })).toEqual({ error: "Tag not found." });
-    expect(await renameTaskType("nope", { name: "x" })).toEqual({ error: "Type not found." });
-    switchTo("ivy");
-    expect(await typeNames()).toEqual(["Work"]);
-    expect(await tagNames()).toEqual(["a"]);
-  });
-
-  it("needs a session for all four", async () => {
-    setCookieHeader("");
-    expect(await createTaskType({ name: "x" })).toEqual({ error: "You must be signed in to add a type." });
-    expect(await createTaskTag({ name: "x" })).toEqual({ error: "You must be signed in to add a tag." });
-    expect(await renameTaskType("id", { name: "x" })).toEqual({ error: "You must be signed in to edit a type." });
-    expect(await renameTaskTag("id", { name: "x" })).toEqual({ error: "You must be signed in to edit a tag." });
-  });
-
-  it("can delete one that never had a task", async () => {
-    await signInAs("ivy");
-    await createTaskType({ name: "Unused" });
-    const [type] = (await loadTasks()).types;
-
-    expect(await deleteTaskType(type!.id)).toBeUndefined();
-    expect(await typeNames()).toEqual([]);
-  });
-});
-
 describe("isolation", () => {
   it("only ever lists the caller's own tasks, types and tags", async () => {
     await signInAs("ivy");
@@ -1007,5 +783,277 @@ describe("the dashboard layout for the Tasks card", () => {
     for (const layouts of [parseDashboardLayouts(old)!, normalizeDashboardLayouts(old)]) {
       expect(layouts.lg!.find((item) => item.i === "tasks")).toMatchObject({ minW: 4, minH: 5 });
     }
+  });
+});
+
+// ── Types and tags as lists ───────────────────────────────────────────────────
+type NamedList = Array<{ id: string; name: string }>;
+
+// Types and tags are saved as a whole list, the same way, so one set of tests covers both.
+describe.each([
+  {
+    noun: "type",
+    Noun: "Type",
+    save: saveTaskTypes,
+    cap: MAX_TASK_TYPES,
+    max: 40,
+    empty: "Enter a type",
+    tooLong: "Keep types to 40 characters",
+    list: async (): Promise<NamedList> => (await loadTasks()).types,
+    other: async (): Promise<NamedList> => (await loadTasks()).tags,
+    attach: (name: string) => make({ title: "t", type: name }),
+    attached: async (id: string) => (await find(id)).type ?? undefined,
+    seed: (userId: string, names: string[]) =>
+      prisma.taskType.createMany({ data: names.map((name) => ({ userId, name })) }),
+    count: (userId: string) => prisma.taskType.count({ where: { userId } }),
+  },
+  {
+    noun: "tag",
+    Noun: "Tag",
+    save: saveTaskTags,
+    cap: MAX_TASK_TAGS,
+    max: 30,
+    empty: "Enter a tag",
+    tooLong: "Keep tags to 30 characters",
+    list: async (): Promise<NamedList> => (await loadTasks()).tags,
+    other: async (): Promise<NamedList> => (await loadTasks()).types,
+    attach: (name: string) => make({ title: "t", tags: [name] }),
+    attached: async (id: string) => (await find(id)).tags[0],
+    seed: (userId: string, names: string[]) =>
+      prisma.taskTag.createMany({ data: names.map((name) => ({ userId, name })) }),
+    count: (userId: string) => prisma.taskTag.count({ where: { userId } }),
+  },
+])("saving a whole list: $noun", (kind) => {
+  const names = async () => (await kind.list()).map((row) => row.name).sort();
+  const idOf = async (name: string) => (await kind.list()).find((row) => row.name === name)!.id;
+  const duplicateError = (name: string) => ({ error: `You already have a ${kind.noun} called “${name}”.` });
+
+  it(`adds ${kind.noun}s without any task to put them on, trimmed`, async () => {
+    await signInAs("ivy");
+
+    expect(await kind.save({ items: [{ name: "  Errands " }, { name: "Home" }] })).toHaveProperty("items");
+
+    expect(await names()).toEqual(["Errands", "Home"]);
+    expect((await loadTasks()).tasks).toEqual([]);
+  });
+
+  it("returns the list as saved, in order, with the ids of the new rows", async () => {
+    await signInAs("ivy");
+    await kind.save({ items: [{ name: "Work" }] });
+
+    const result = await kind.save({ items: [{ name: "Home" }] });
+
+    expect(result).toEqual({ items: await kind.list() });
+    expect(await kind.list()).toMatchObject([{ name: "Home" }, { name: "Work" }]);
+  });
+
+  it("saving an unchanged list, or an empty one, changes nothing", async () => {
+    await signInAs("ivy");
+    await kind.save({ items: [{ name: "Work" }] });
+    const before = await kind.list();
+
+    expect(await kind.save({ items: before })).toHaveProperty("items");
+    expect(await kind.save({ items: [] })).toHaveProperty("items"); // absent rows are left alone, not deleted
+    expect(await kind.list()).toEqual(before);
+  });
+
+  it(`renames a ${kind.noun}, and every task that has it shows the new name`, async () => {
+    await signInAs("ivy");
+    const task = await kind.attach("Wrk");
+    const [row] = await kind.list();
+
+    expect(await kind.save({ items: [{ id: row!.id, name: " Work " }] })).toHaveProperty("items");
+
+    expect(await kind.attached(task)).toEqual({ id: row!.id, name: "Work" }); // same row, new name
+  });
+
+  it("allows changing only the case of a name", async () => {
+    await signInAs("ivy");
+    await kind.save({ items: [{ name: "work" }] });
+    const id = await idOf("work");
+
+    expect(await kind.save({ items: [{ id, name: "Work" }] })).toHaveProperty("items");
+    expect(await names()).toEqual(["Work"]);
+  });
+
+  it("lets two names swap places, and a new row take a name that was just renamed away", async () => {
+    await signInAs("ivy");
+    await kind.save({ items: [{ name: "a" }, { name: "b" }] });
+    const [a, b] = [await idOf("a"), await idOf("b")];
+
+    expect(await kind.save({ items: [{ id: a, name: "b" }, { id: b, name: "a" }] })).toHaveProperty("items");
+    expect(await idOf("b")).toBe(a);
+    expect(await idOf("a")).toBe(b);
+
+    // Rename one away and reuse its old name for a new row, in one save.
+    expect(await kind.save({ items: [{ id: a, name: "c" }, { name: "b" }] })).toHaveProperty("items");
+    expect(await names()).toEqual(["a", "b", "c"]);
+  });
+
+  it("refuses a repeat, whatever the case, and then saves nothing at all", async () => {
+    await signInAs("ivy");
+    await kind.save({ items: [{ name: "Work" }, { name: "Home" }] });
+    const before = await kind.list();
+    const home = await idOf("Home");
+
+    // A new row that clashes with an existing one...
+    expect(await kind.save({ items: [{ name: "work" }] })).toEqual(duplicateError("work"));
+    // ...two new rows that clash with each other...
+    expect(await kind.save({ items: [{ name: "Fresh" }, { name: "FRESH" }] })).toEqual(duplicateError("FRESH"));
+    // ...and a rename onto another row, even alongside a new row that would be fine on its own.
+    expect(await kind.save({ items: [{ id: home, name: "WORK" }, { name: "Valid" }] })).toEqual({
+      error: expect.stringContaining(`You already have a ${kind.noun} called`),
+    });
+
+    expect(await kind.list()).toEqual(before); // nothing from any of them was kept
+  });
+
+  it("allows a row to be removed and its name used again in the same save", async () => {
+    await signInAs("ivy");
+    await kind.save({ items: [{ name: "Work" }] });
+    const old = await idOf("Work");
+
+    expect(await kind.save({ items: [{ name: "Work" }], removed: [old] })).toHaveProperty("items");
+
+    expect(await names()).toEqual(["Work"]);
+    expect(await idOf("Work")).not.toBe(old); // a new row, not the old one
+  });
+
+  it(`removes a ${kind.noun}, and the tasks that had it keep existing`, async () => {
+    await signInAs("ivy");
+    const task = await kind.attach("Gone");
+    const [row] = await kind.list();
+
+    expect(await kind.save({ items: [], removed: [row!.id] })).toHaveProperty("items");
+
+    expect(await names()).toEqual([]);
+    expect(await kind.attached(task)).toBeUndefined(); // no longer on the task
+    expect((await loadTasks()).tasks.map((t) => t.id)).toEqual([task]);
+  });
+
+  it("never deletes something this list didn't know about, such as one added in another tab", async () => {
+    const user = await signInAs("ivy");
+    await kind.save({ items: [{ name: "Mine" }] });
+    const mine = await idOf("Mine");
+    await kind.seed(user.id, ["Added elsewhere"]); // appears after this list was loaded
+
+    expect(await kind.save({ items: [{ id: mine, name: "Mine, renamed" }] })).toHaveProperty("items");
+
+    expect(await names()).toEqual(["Added elsewhere", "Mine, renamed"]);
+  });
+
+  it("rejects an empty name, saving nothing", async () => {
+    await signInAs("ivy");
+    await kind.save({ items: [{ name: "Keep" }] });
+
+    expect(await kind.save({ items: [{ name: "New" }, { name: "   " }] })).toEqual({ error: kind.empty });
+    expect(await names()).toEqual(["Keep"]);
+  });
+
+  it("rejects a name that is too long, saving nothing", async () => {
+    await signInAs("ivy");
+    await kind.save({ items: [{ name: "Keep" }] });
+
+    expect(await kind.save({ items: [{ name: "New" }, { name: "x".repeat(kind.max + 1) }] })).toEqual({
+      error: kind.tooLong,
+    });
+    expect(await names()).toEqual(["Keep"]);
+  });
+
+  it.each([[{}], [null], ["Work"], [{ items: "Work" }], [{ items: [{ name: 5 }] }]])(
+    "rejects malformed input %j",
+    async (input) => {
+      await signInAs("ivy");
+      expect(await kind.save(input)).toHaveProperty("error");
+    },
+  );
+
+  it("rejects the same row twice, or one that is both edited and removed", async () => {
+    await signInAs("ivy");
+    await kind.save({ items: [{ name: "Work" }] });
+    const id = await idOf("Work");
+
+    expect(await kind.save({ items: [{ id, name: "A" }, { id, name: "B" }] })).toEqual({ error: `Invalid ${kind.noun}s.` });
+    expect(await kind.save({ items: [{ id, name: "A" }], removed: [id] })).toEqual({ error: `Invalid ${kind.noun}s.` });
+    expect(await names()).toEqual(["Work"]);
+  });
+
+  it("refuses a row that doesn't exist, applying none of the rest", async () => {
+    await signInAs("ivy");
+    await kind.save({ items: [{ name: "Work" }] });
+    const id = await idOf("Work");
+
+    expect(await kind.save({ items: [{ id, name: "Renamed" }, { id: "nope", name: "x" }] })).toEqual({
+      error: `${kind.Noun} not found.`,
+    });
+    expect(await kind.save({ items: [{ name: "New" }], removed: ["nope"] })).toEqual({ error: `${kind.Noun} not found.` });
+    expect(await names()).toEqual(["Work"]);
+  });
+
+  it("stops at the limit, counting the list as it will be after the save", async () => {
+    const user = await signInAs("ivy");
+    await kind.seed(user.id, Array.from({ length: kind.cap }, (_, i) => `n-${i}`));
+
+    expect(await kind.save({ items: [{ name: "one too many" }] })).toEqual({
+      error: `You can have at most ${kind.cap} ${kind.noun}s.`,
+    });
+    expect(await kind.count(user.id)).toBe(kind.cap);
+
+    // At the limit a rename is fine, and so is swapping one row for another.
+    const first = await idOf("n-0");
+    expect(await kind.save({ items: [{ id: first, name: "renamed" }] })).toHaveProperty("items");
+    expect(await kind.save({ items: [{ name: "swapped in" }], removed: [first] })).toHaveProperty("items");
+    expect(await kind.count(user.id)).toBe(kind.cap);
+  });
+
+  it("makes only one when the same new name is saved many times at once", async () => {
+    const user = await signInAs("ivy");
+    const results = await Promise.all(Array.from({ length: 10 }, () => kind.save({ items: [{ name: "Work" }] })));
+
+    expect(results.filter((r) => "items" in r)).toHaveLength(1);
+    expect(results.filter((r) => "error" in r)).toHaveLength(9);
+    expect(await kind.count(user.id)).toBe(1);
+  });
+
+  it(`keeps ${kind.noun}s apart from the other kind: the same word can be both`, async () => {
+    await signInAs("ivy");
+    await kind.save({ items: [{ name: "Home" }] });
+    const otherKind = kind.noun === "type" ? saveTaskTags : saveTaskTypes;
+
+    expect(await otherKind({ items: [{ name: "Home" }] })).toHaveProperty("items");
+    expect(await names()).toEqual(["Home"]);
+    expect((await kind.other()).map((r) => r.name)).toEqual(["Home"]);
+  });
+
+  it("is the same row a task gets when it names one later, whatever the case", async () => {
+    await signInAs("ivy");
+    await kind.save({ items: [{ name: "Work" }] });
+
+    const task = await kind.attach("WORK");
+
+    expect(await names()).toEqual(["Work"]); // not duplicated
+    expect((await kind.attached(task))?.name).toBe("Work");
+  });
+
+  it("gives two people their own lists", async () => {
+    await signInAs("ivy");
+    await kind.save({ items: [{ name: "Work" }] });
+    const ivys = await idOf("Work");
+    await signInAs("max");
+
+    expect(await kind.save({ items: [{ name: "Work" }] })).toHaveProperty("items"); // same name, no clash
+    expect(await names()).toEqual(["Work"]);
+    // ...and max cannot touch ivy's row.
+    expect(await kind.save({ items: [{ id: ivys, name: "Hijacked" }] })).toEqual({ error: `${kind.Noun} not found.` });
+    expect(await kind.save({ items: [], removed: [ivys] })).toEqual({ error: `${kind.Noun} not found.` });
+    switchTo("ivy");
+    expect(await names()).toEqual(["Work"]);
+  });
+
+  it("needs a session", async () => {
+    setCookieHeader("");
+    expect(await kind.save({ items: [{ name: "x" }] })).toEqual({
+      error: `You must be signed in to edit your ${kind.noun}s.`,
+    });
   });
 });

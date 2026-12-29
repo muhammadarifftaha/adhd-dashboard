@@ -1,269 +1,210 @@
 "use client";
 
-import { useId, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useEffect, useEffectEvent, useId, useRef } from "react";
+import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Loader2Icon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { Loader2Icon, PlusIcon, Trash2Icon, Undo2Icon } from "lucide-react";
 import { toast } from "sonner";
-import * as z from "zod";
 
 import { Button } from "@components/ui/button";
 import { Input } from "@components/ui/input";
-import { Label } from "@components/ui/label";
-import {
-  createTaskTag,
-  createTaskType,
-  deleteTaskTag,
-  deleteTaskType,
-  renameTaskTag,
-  renameTaskType,
-} from "@components/tasks/actions";
+import { saveTaskTags, saveTaskTypes } from "@components/tasks/actions";
 import { useUnsavedChanges } from "@components/preferences/unsaved-changes";
-import { TAG_NAME_MAX, TYPE_NAME_MAX, tagNameSchema, typeNameSchema } from "@lib/schema/task";
-
-type Result = Promise<{ error: string } | undefined>;
+import {
+  TAG_NAME_MAX,
+  TYPE_NAME_MAX,
+  nameListChanges,
+  nameListSchema,
+  type NameRow,
+  type NamedItem,
+} from "@lib/schema/task";
 
 // Types and tags are managed the same way; this is everything that differs.
 const KINDS = {
   type: {
-    noun: "type",
-    plural: "Types",
-    schema: typeNameSchema,
+    title: "Type",
+    schema: nameListSchema("type"),
     max: TYPE_NAME_MAX,
     example: "e.g. Work",
-    create: (input: { name: string }): Result => createTaskType(input),
-    rename: (id: string, input: { name: string }): Result => renameTaskType(id, input),
-    remove: (id: string): Result => deleteTaskType(id),
+    save: saveTaskTypes,
   },
   tag: {
-    noun: "tag",
-    plural: "Tags",
-    schema: tagNameSchema,
+    title: "Tag",
+    schema: nameListSchema("tag"),
     max: TAG_NAME_MAX,
     example: "e.g. deep-focus",
-    create: (input: { name: string }): Result => createTaskTag(input),
-    rename: (id: string, input: { name: string }): Result => renameTaskTag(id, input),
-    remove: (id: string): Result => deleteTaskTag(id),
+    save: saveTaskTags,
   },
 } as const;
 
-type Kind = keyof typeof KINDS;
-type Config = (typeof KINDS)[Kind];
-type Item = { id: string; name: string };
-type Values = { name: string };
+type Values = { rows: NameRow[] };
 
-const formSchema = (config: Config) => z.object({ name: config.schema });
+const toValues = (items: NamedItem[]): Values => ({
+  rows: items.map(({ id, name }) => ({ savedId: id, name })),
+});
 
 /**
- * Add, edit and delete your own types or tags, whether or not any task uses them yet.
- * (A task's own form can still make one on the spot.) Each form is react-hook-form
- * with the same zod rule the server applies, and its button stays disabled until
- * there is something to save.
+ * Your types or tags as a list of text boxes: change one to rename it, add a row, or take
+ * one out. Nothing happens until Save, which applies the whole list at once. It is a
+ * react-hook-form form validated by the same rules as the server, and Save stays disabled
+ * until something has changed. (A task's own form can still make a type or tag on the spot.)
  */
 export function NameManager({
   kind,
   items,
   onChanged,
-  bare = false,
 }: {
-  kind: Kind;
-  items: Item[];
+  kind: keyof typeof KINDS;
+  items: NamedItem[];
   onChanged: () => Promise<void>;
-  /** Drop the heading and top border when the surrounding page already supplies them. */
-  bare?: boolean;
 }) {
-  const config = KINDS[kind];
-
-  return (
-    // On its own (the dialog) this is a titled region. Inside a page area, which is
-    // already the region with this title, a second one would be announced twice.
-    <section
-      className={bare ? "flex flex-col gap-3" : "flex flex-col gap-3 border-t pt-3"}
-      aria-label={bare ? undefined : config.plural}
-    >
-      {!bare && <h3 className="text-sm font-medium">{config.plural}</h3>}
-
-      <AddForm config={config} onChanged={onChanged} />
-
-      {items.length === 0 ? (
-        <p className="text-sm text-muted-foreground">None yet. Add one above.</p>
-      ) : (
-        <ul className="flex flex-wrap gap-2">
-          {items.map((item) => (
-            <NameItem key={item.id} config={config} item={item} onChanged={onChanged} />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-function AddForm({ config, onChanged }: { config: Config; onChanged: () => Promise<void> }) {
-  const id = useId();
+  const { title, schema, max, example, save } = KINDS[kind];
+  const idPrefix = useId();
+  const addButton = useRef<HTMLButtonElement>(null);
+  const justSaved = useRef(false);
   const {
     register,
     handleSubmit,
     reset,
+    getValues,
     setError,
     clearErrors,
-    formState: { errors, isDirty, isSubmitting },
-  } = useForm<Values>({ resolver: zodResolver(formSchema(config)), defaultValues: { name: "" } });
-  useUnsavedChanges(isDirty); // a half-written one is lost if you leave
+    control,
+    formState: { defaultValues, errors, isDirty, isSubmitting },
+  } = useForm<Values>({ resolver: zodResolver(schema), defaultValues: toValues(items) });
+  const { fields, append, remove } = useFieldArray({ control, name: "rows" });
+  // useWatch (not watch()) so the React Compiler can still optimise this component.
+  const rows = useWatch({ control, name: "rows" });
+
+  // Rows added, changed or taken out but not saved are what closing or leaving would lose.
+  useUnsavedChanges(isDirty);
+
+  // Save is disabled once there is nothing left to save, and a new row's box is replaced by
+  // the saved one, so either can lose the focus. Move it to "Add", unless you are in a box.
+  useEffect(() => {
+    if (isSubmitting || !justSaved.current) return;
+    justSaved.current = false;
+    if (!(document.activeElement instanceof HTMLInputElement)) addButton.current?.focus();
+  }, [isSubmitting]);
+
+  // The form's starting values are the list as last saved.
+  const saved = (defaultValues?.rows ?? []).flatMap((row) =>
+    row?.savedId ? [{ id: row.savedId, name: row.name ?? "" }] : [],
+  );
+  const deleting = nameListChanges(saved, rows).removed.length;
+
+  // The list can change outside this form (a task can make a type). Show that when the page
+  // sends a new list, but never over edits in progress. This looks at what the form holds
+  // now, not at isDirty: the page also sends the list just after a save, and isDirty can
+  // still be a render behind if you edit at that moment, which would undo the edit.
+  const showLatest = useEffectEvent(() => {
+    const { items: edited, removed } = nameListChanges(saved, getValues("rows"));
+    if (edited.length === 0 && removed.length === 0) reset(toValues(items));
+  });
+  useEffect(() => {
+    showLatest();
+  }, [items]);
 
   const onSubmit = async (values: Values) => {
-    const result = await config.create(values);
-    if (result?.error) return setError("name", { type: "server", message: result.error });
-    toast.success(`Added the ${config.noun} “${values.name.trim()}”.`);
-    reset({ name: "" });
+    const result = await save(nameListChanges(saved, values.rows));
+    if ("error" in result) return setError("root.server", { type: "server", message: result.error });
+    toast.success(`${title}s saved.`);
+    reset(toValues(result.items));
+    justSaved.current = true;
     await onChanged();
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="flex max-w-md flex-col gap-1.5" noValidate>
-      <Label htmlFor={id} className="text-sm font-medium">
-        New {config.noun}
-      </Label>
-      <div className="flex gap-2">
-        <Input
-          id={id}
-          placeholder={config.example}
-          maxLength={config.max}
-          aria-invalid={errors.name !== undefined}
-          {...register("name", { onChange: () => clearErrors("name") })}
-        />
-        <Button type="submit" size="sm" className="shrink-0" disabled={!isDirty || isSubmitting}>
-          {isSubmitting ? <Loader2Icon className="animate-spin" /> : <PlusIcon />}
-          Add {config.noun}
+    <form onSubmit={(event) => void handleSubmit(onSubmit)(event)} className="flex max-w-md flex-col gap-3" noValidate>
+      {fields.length === 0 ? (
+        <p className="text-sm text-muted-foreground">You have no {kind}s yet.</p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {fields.map((field, index) => {
+            const error = errors.rows?.[index]?.name?.message;
+            const errorId = `${idPrefix}-${index}-error`;
+            return (
+              // A saved row keeps its key when the list is refreshed, so its box keeps the focus.
+              <li key={field.savedId ?? field.id} className="flex flex-col gap-1.5">
+                <div className="flex items-center gap-2">
+                  <Input
+                    aria-label={`${title} ${index + 1}`}
+                    placeholder={example}
+                    maxLength={max}
+                    readOnly={isSubmitting}
+                    aria-invalid={error !== undefined}
+                    aria-describedby={error ? errorId : undefined}
+                    {...register(`rows.${index}.name`, { onChange: () => clearErrors() })}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="shrink-0"
+                    disabled={isSubmitting}
+                    aria-label={`Delete ${kind} ${rows[index]?.name.trim() || index + 1}`}
+                    onClick={() => {
+                      clearErrors();
+                      remove(index);
+                      addButton.current?.focus(); // the button that had it is gone
+                    }}
+                  >
+                    <Trash2Icon />
+                  </Button>
+                </div>
+                {error && (
+                  <p id={errorId} role="alert" className="text-sm text-destructive">
+                    {error}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <div>
+        <Button
+          ref={addButton}
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={isSubmitting}
+          onClick={() => append({ name: "" })}
+        >
+          <PlusIcon />
+          Add {kind}
         </Button>
       </div>
-      {errors.name?.message && (
-        <p role="alert" className="text-sm text-destructive">
-          {errors.name.message}
+
+      {deleting > 0 && (
+        <p className="text-sm text-muted-foreground">
+          Saving will delete {deleting === 1 ? `1 ${kind}` : `${deleting} ${kind}s`}. Tasks that use{" "}
+          {deleting === 1 ? "it" : "them"} are kept.
         </p>
       )}
-    </form>
-  );
-}
+      {errors.root?.server?.message && (
+        <p role="alert" className="text-sm text-destructive">
+          {errors.root.server.message}
+        </p>
+      )}
 
-function NameItem({
-  config,
-  item,
-  onChanged,
-}: {
-  config: Config;
-  item: Item;
-  onChanged: () => Promise<void>;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-
-  if (editing) {
-    return (
-      // A full row of its own, so the chips don't squeeze in beside the editor.
-      <li className="basis-full">
-        <div className="max-w-md">
-          <EditForm config={config} item={item} onChanged={onChanged} onDone={() => setEditing(false)} />
-        </div>
-      </li>
-    );
-  }
-
-  const remove = async () => {
-    setDeleting(true);
-    try {
-      const result = await config.remove(item.id);
-      if (result?.error) toast.error(result.error);
-      await onChanged();
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  return (
-    <li className="inline-flex items-center gap-0.5 rounded-full border bg-card py-0.5 pl-3 pr-1 text-sm">
-      {item.name}
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="size-6"
-        onClick={() => setEditing(true)}
-        aria-label={`Edit ${config.noun} ${item.name}`}
-      >
-        <PencilIcon />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="size-6"
-        disabled={deleting}
-        onClick={() => void remove()}
-        aria-label={`Delete ${config.noun} ${item.name}`}
-      >
-        {deleting ? <Loader2Icon className="animate-spin" /> : <Trash2Icon />}
-      </Button>
-    </li>
-  );
-}
-
-// Mounted only while editing, so it always starts from the item's current name.
-function EditForm({
-  config,
-  item,
-  onChanged,
-  onDone,
-}: {
-  config: Config;
-  item: Item;
-  onChanged: () => Promise<void>;
-  onDone: () => void;
-}) {
-  const {
-    register,
-    handleSubmit,
-    setError,
-    clearErrors,
-    formState: { errors, isDirty, isSubmitting },
-  } = useForm<Values>({ resolver: zodResolver(formSchema(config)), defaultValues: { name: item.name } });
-  useUnsavedChanges(isDirty); // an edit that hasn't been saved is lost if you leave
-
-  const onSubmit = async (values: Values) => {
-    const result = await config.rename(item.id, values);
-    if (result?.error) return setError("name", { type: "server", message: result.error });
-    toast.success(`Saved the ${config.noun} “${values.name.trim()}”.`);
-    await onChanged();
-    onDone();
-  };
-
-  return (
-    <form
-      onSubmit={handleSubmit(onSubmit)}
-      onKeyDown={(e) => e.key === "Escape" && onDone()}
-      className="flex flex-col gap-1.5"
-      noValidate
-    >
       <div className="flex gap-2">
-        <Input
-          aria-label={`Edit ${config.noun}`}
-          maxLength={config.max}
-          aria-invalid={errors.name !== undefined}
-          autoFocus
-          {...register("name", { onChange: () => clearErrors("name") })}
-        />
-        <Button type="submit" size="sm" className="shrink-0" disabled={!isDirty || isSubmitting}>
+        <Button type="submit" size="sm" disabled={!isDirty || isSubmitting}>
           {isSubmitting && <Loader2Icon className="animate-spin" />}
-          Save {config.noun}
+          Save {kind}s
         </Button>
-        <Button type="button" variant="ghost" size="sm" className="shrink-0" onClick={onDone} disabled={isSubmitting}>
-          Cancel
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={!isDirty || isSubmitting}
+          onClick={() => reset()}
+        >
+          <Undo2Icon />
+          Undo changes
         </Button>
       </div>
-      {errors.name?.message && (
-        <p role="alert" className="text-sm text-destructive">
-          {errors.name.message}
-        </p>
-      )}
     </form>
   );
 }

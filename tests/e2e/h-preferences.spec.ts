@@ -1,6 +1,6 @@
 import { createECDH, randomBytes } from "node:crypto";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { ensureAdmin, resetCalendarPreferences, seedUser } from "./helpers";
 
@@ -25,6 +25,13 @@ async function pick(page: Page, name: string, option: string) {
 }
 
 const heading = (page: Page) => page.getByRole("heading", { name: "Preferences", level: 1 });
+
+// Save is disabled both while a save is in flight and once it has finished; only the
+// second means it is safe to reload.
+async function expectSaved(save: Locator) {
+  await expect(save).toBeDisabled();
+  await expect(save.locator(".animate-spin")).toHaveCount(0);
+}
 
 test.describe("preferences page", () => {
   test.beforeAll(async ({ baseURL }) => {
@@ -216,7 +223,8 @@ test.describe("preferences page", () => {
     await page.goto("/preferences/tasks");
     await expect(page.getByRole("button", { name: "Delete type Prefs-type" })).toBeVisible();
     await page.getByRole("button", { name: "Delete type Prefs-type" }).click();
-    await expect(page.getByRole("button", { name: "Delete type Prefs-type" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Save types" }).click();
+    await expect(page.getByText("Types saved.")).toBeVisible();
 
     // Put the defaults back for the other specs.
     await page.getByRole("region", { name: "Priority", exact: true }).getByRole("button", { name: "Revert to default" }).click();
@@ -504,113 +512,113 @@ test.describe("preferences page", () => {
     await expect(page.getByText("Priority labels saved.").first()).toBeVisible();
   });
 
-  test("adds, edits and deletes types without needing a task", async ({ page }) => {
+  test("adds, renames and deletes types as one list, without needing a task", async ({ page }) => {
     await signIn(page);
     await page.goto("/preferences/tasks");
     const area = page.getByRole("region", { name: "Types", exact: true });
-    const input = area.getByLabel("New type");
+    const box = (n: number) => area.getByRole("textbox", { name: `Type ${n}`, exact: true });
     const add = area.getByRole("button", { name: "Add type" });
-    const chip = (name: string) => area.getByRole("listitem").filter({ hasText: name });
+    const save = area.getByRole("button", { name: "Save types" });
+    const undo = area.getByRole("button", { name: "Undo changes" });
 
-    // Nothing to add until something is typed.
-    await expect(add).toBeDisabled();
-    await input.fill("Errands");
-    await expect(add).toBeEnabled();
-    await input.fill("");
-    await expect(add).toBeDisabled();
+    // Nothing to save or undo until something changes.
+    await expect(area.getByText("You have no types yet.")).toBeVisible();
+    await expect(save).toBeDisabled();
+    await expect(undo).toBeDisabled();
 
-    // Add one: it appears, the box empties, and the button goes quiet again.
-    await input.fill("Errands");
+    // A new row is ready to type in. Taking it out again leaves nothing to save.
     await add.click();
-    await expect(page.getByText("Added the type “Errands”.")).toBeVisible();
-    await expect(chip("Errands")).toBeVisible();
-    await expect(input).toHaveValue("");
-    await expect(add).toBeDisabled();
+    await expect(box(1)).toBeFocused();
+    await expect(save).toBeEnabled();
+    await area.getByRole("button", { name: "Delete type 1" }).click();
+    await expect(area.getByText("You have no types yet.")).toBeVisible();
+    await expect(save).toBeDisabled();
 
-    // A repeat (any case) is refused, with the reason, and nothing is added.
-    await input.fill("errands");
+    // Several rows are saved in one go, and come back in order. Enter saves too.
     await add.click();
-    await expect(area.getByRole("alert")).toHaveText("You already have a type called “errands”.");
-    await expect(area.getByRole("listitem")).toHaveCount(1);
-    await input.fill("");
+    await box(1).fill("Home-e2e");
+    await add.click();
+    await box(2).fill("Errands");
+    await box(2).press("Enter");
+    await expect(page.getByText("Types saved.")).toBeVisible();
+    await expect(box(1)).toHaveValue("Errands");
+    await expect(box(2)).toHaveValue("Home-e2e");
+    await expectSaved(save);
 
-    // A blank one is caught in the form.
-    await input.fill("   ");
+    // Saving again straight away changes the new rows rather than adding them twice.
+    await box(1).fill("Errand");
+    await save.click();
+    await expectSaved(save);
+    await page.reload();
+    await expect(box(1)).toHaveValue("Errand");
+    await expect(area.getByRole("textbox")).toHaveCount(2);
+
+    // A repeat (any case) or a blank is refused on its own row, and changing it clears the message.
     await add.click();
+    await box(3).fill("errand");
+    await save.click();
+    await expect(area.getByRole("alert")).toHaveText("You already have a type called “errand”.");
+    await expect(box(3)).toHaveAttribute("aria-invalid", "true");
+    await box(3).fill("   ");
+    await save.click();
     await expect(area.getByRole("alert")).toHaveText("Enter a type");
+    await box(3).fill("Fine");
+    await expect(area.getByRole("alert")).toHaveCount(0);
 
-    // It is on the dashboard's Tasks widget too, though no task has it.
+    // Undo goes back to the list as last saved.
+    await undo.click();
+    await expect(area.getByRole("textbox")).toHaveCount(2);
+    await expect(save).toBeDisabled();
+
+    // They are on the dashboard's Tasks widget too, though no task has them.
     await page.goto("/");
     await page.getByRole("combobox", { name: "Filter by type" }).click({ timeout: 30_000 });
-    await expect(page.getByRole("option", { name: "Errands", exact: true })).toBeVisible();
+    await expect(page.getByRole("option", { name: "Errand", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
 
-    // Edit: Save waits for a real change; Escape and Cancel back out.
+    // Deleting waits for Save, and says so.
     await page.goto("/preferences/tasks");
-    await area.getByRole("button", { name: "Edit type Errands" }).click();
-    const edit = area.getByLabel("Edit type", { exact: true });
-    const saveEdit = area.getByRole("button", { name: "Save type" });
-    await expect(edit).toHaveValue("Errands");
-    await expect(saveEdit).toBeDisabled();
-    await edit.fill("Chores");
-    await expect(saveEdit).toBeEnabled();
-    await edit.press("Escape");
-    await expect(chip("Errands")).toBeVisible(); // unchanged
-    await expect(chip("Chores")).toHaveCount(0);
-
-    await area.getByRole("button", { name: "Edit type Errands" }).click();
-    await edit.fill("Chores");
-    await saveEdit.click();
-    await expect(page.getByText("Saved the type “Chores”.")).toBeVisible();
-    await expect(chip("Chores")).toBeVisible();
-    await expect(chip("Errands")).toHaveCount(0);
-
-    // Renaming onto another type is refused in place, and you stay in the editor.
-    await input.fill("Home-e2e");
-    await add.click();
-    await expect(chip("Home-e2e")).toBeVisible();
-    await area.getByRole("button", { name: "Edit type Chores" }).click();
-    await edit.fill("home-e2e");
-    await saveEdit.click();
-    await expect(area.getByRole("alert")).toHaveText("You already have a type called “home-e2e”.");
-    await expect(edit).toBeVisible();
-    await area.getByRole("button", { name: "Cancel" }).click();
-
-    // Delete both.
-    await area.getByRole("button", { name: "Delete type Chores" }).click();
-    await expect(chip("Chores")).toHaveCount(0);
+    await area.getByRole("button", { name: "Delete type Errand" }).click();
+    await expect(area.getByText("Saving will delete 1 type. Tasks that use it are kept.")).toBeVisible();
+    await page.goto("/preferences/tasks"); // left without saving
+    await expect(area.getByRole("textbox")).toHaveCount(2);
+    await area.getByRole("button", { name: "Delete type Errand" }).click();
     await area.getByRole("button", { name: "Delete type Home-e2e" }).click();
-    await expect(area.getByText("None yet. Add one above.")).toBeVisible();
+    await expect(area.getByText("Saving will delete 2 types. Tasks that use them are kept.")).toBeVisible();
+    await save.click();
+    await expectSaved(save);
+    await page.reload();
+    await expect(area.getByText("You have no types yet.")).toBeVisible();
   });
 
-  test("adds, edits and deletes tags the same way", async ({ page }) => {
+  test("adds, renames and deletes tags the same way", async ({ page }) => {
     await signIn(page);
     await page.goto("/preferences/tasks");
     const area = page.getByRole("region", { name: "Tags", exact: true });
-    const chip = (name: string) => area.getByRole("listitem").filter({ hasText: name });
+    const box = (n: number) => area.getByRole("textbox", { name: `Tag ${n}`, exact: true });
+    const save = area.getByRole("button", { name: "Save tags" });
 
-    await expect(area.getByRole("button", { name: "Add tag" })).toBeDisabled();
-    await area.getByLabel("New tag").fill("deep-focus");
+    // The box stops at the limit.
     await area.getByRole("button", { name: "Add tag" }).click();
-    await expect(chip("deep-focus")).toBeVisible();
+    await box(1).fill("x".repeat(31));
+    await expect(box(1)).toHaveValue("x".repeat(30));
 
-    // Types and tags are separate: a tag can share a word with a type.
-    await area.getByLabel("New tag").fill("Work");
-    await area.getByRole("button", { name: "Add tag" }).click();
-    await expect(chip("Work")).toBeVisible();
-
-    await area.getByRole("button", { name: "Edit tag deep-focus" }).click();
-    await area.getByLabel("Edit tag", { exact: true }).fill("focus");
-    await area.getByRole("button", { name: "Save tag" }).click();
-    await expect(chip("focus")).toBeVisible();
-    await expect(chip("deep-focus")).toHaveCount(0);
-
-    await area.getByLabel("New tag").fill("x".repeat(31));
-    await expect(area.getByLabel("New tag")).toHaveValue("x".repeat(30)); // the box stops at the limit
+    await box(1).fill("deep-focus");
+    await save.click();
+    await expect(page.getByText("Tags saved.")).toBeVisible();
+    await expectSaved(save);
+    await expect(area.getByRole("button", { name: "Add tag" })).toBeFocused();
+    await box(1).fill("focus");
+    await save.click();
+    await expectSaved(save);
+    await page.reload();
+    await expect(box(1)).toHaveValue("focus");
 
     await area.getByRole("button", { name: "Delete tag focus" }).click();
-    await area.getByRole("button", { name: "Delete tag Work" }).click();
-    await expect(area.getByText("None yet. Add one above.")).toBeVisible();
+    await save.click();
+    await expectSaved(save);
+    await page.reload();
+    await expect(area.getByText("You have no tags yet.")).toBeVisible();
   });
 
   test.describe("calendar and Today options", () => {

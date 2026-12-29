@@ -16,12 +16,16 @@ import {
   MAX_TASK_TAGS,
   MAX_TASK_TYPES,
   createTaskSchema,
+  duplicateNameError,
+  firstRepeat,
   normalizeTaskLabels,
   tagNameSchema,
   taskLabelsUpdateSchema,
   typeNameSchema,
   updateTaskSchema,
   type LinkKind,
+  type NamedItem,
+  type NamedKindNoun,
   type TaskData,
   type TaskDTO,
   type TaskLinkDTO,
@@ -428,105 +432,103 @@ export async function saveTaskLabels(input: unknown): Promise<Result> {
 
 // ── Managing types and tags directly ────────────────────────────────────────
 // Types and tags can be made while adding a task (see resolveType/resolveTags), but
-// are also managed on their own: added, renamed and deleted from Preferences.
+// are also managed on their own, from Preferences, as a list: rows are added, renamed
+// and removed, and the whole list is saved in one go.
+
+type SaveNamedResult = { error: string } | { items: NamedItem[] };
 
 type NamedKind = {
-  noun: "type" | "tag";
+  noun: NamedKindNoun;
   cap: number;
   schema: z.ZodString;
-  findOther(tx: Tx, userId: string, name: string, exceptId?: string): Promise<unknown>;
-  count(tx: Tx, userId: string): Promise<number>;
-  create(tx: Tx, userId: string, name: string): Promise<unknown>;
-  rename(tx: Tx, userId: string, id: string, name: string): Promise<number>;
+  list(tx: Tx, userId: string): Promise<NamedItem[]>;
+  remove(tx: Tx, userId: string, ids: string[]): Promise<unknown>;
+  rename(tx: Tx, userId: string, id: string, name: string): Promise<unknown>;
+  createMany(tx: Tx, userId: string, names: string[]): Promise<unknown>;
 };
-
-// Names are unique per person ignoring case ("Work" and "work" are the same type).
-const sameName = (name: string, exceptId?: string) => ({
-  name: { equals: name, mode: "insensitive" as const },
-  ...(exceptId ? { NOT: { id: exceptId } } : {}),
-});
 
 const TYPE_KIND: NamedKind = {
   noun: "type",
   cap: MAX_TASK_TYPES,
   schema: typeNameSchema,
-  findOther: (tx, userId, name, exceptId) => tx.taskType.findFirst({ where: { userId, ...sameName(name, exceptId) } }),
-  count: (tx, userId) => tx.taskType.count({ where: { userId } }),
-  create: (tx, userId, name) => tx.taskType.create({ data: { userId, name } }),
-  rename: async (tx, userId, id, name) => (await tx.taskType.updateMany({ where: { id, userId }, data: { name } })).count,
+  list: (tx, userId) => tx.taskType.findMany({ where: { userId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+  remove: (tx, userId, ids) => tx.taskType.deleteMany({ where: { userId, id: { in: ids } } }),
+  rename: (tx, userId, id, name) => tx.taskType.updateMany({ where: { id, userId }, data: { name } }),
+  createMany: (tx, userId, names) => tx.taskType.createMany({ data: names.map((name) => ({ userId, name })) }),
 };
 
 const TAG_KIND: NamedKind = {
   noun: "tag",
   cap: MAX_TASK_TAGS,
   schema: tagNameSchema,
-  findOther: (tx, userId, name, exceptId) => tx.taskTag.findFirst({ where: { userId, ...sameName(name, exceptId) } }),
-  count: (tx, userId) => tx.taskTag.count({ where: { userId } }),
-  create: (tx, userId, name) => tx.taskTag.create({ data: { userId, name } }),
-  rename: async (tx, userId, id, name) => (await tx.taskTag.updateMany({ where: { id, userId }, data: { name } })).count,
+  list: (tx, userId) => tx.taskTag.findMany({ where: { userId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+  remove: (tx, userId, ids) => tx.taskTag.deleteMany({ where: { userId, id: { in: ids } } }),
+  rename: (tx, userId, id, name) => tx.taskTag.updateMany({ where: { id, userId }, data: { name } }),
+  createMany: (tx, userId, names) => tx.taskTag.createMany({ data: names.map((name) => ({ userId, name })) }),
 };
 
-const duplicate = (kind: NamedKind, name: string) => `You already have a ${kind.noun} called “${name}”.`;
-
-async function createNamed(kind: NamedKind, input: unknown): Promise<Result> {
+/**
+ * Apply an edited list of types or tags, all or nothing.
+ *
+ * `items` are the rows as edited: one with an `id` is an existing row (renamed if its name
+ * changed), one without is new. `removed` lists the ids to delete, explicitly: a row that is
+ * simply absent from `items` is left alone, so something added in another tab is never lost
+ * because this list didn't know about it. Names are unique per person ignoring case, and
+ * that is checked against the list as it will be once saved, so "swap two names" and
+ * "rename one and reuse its old name" both work.
+ *
+ * Returns the list as saved, so the form learns the ids of its new rows straight away.
+ */
+async function saveNamed(kind: NamedKind, input: unknown): Promise<SaveNamedResult> {
   const userId = await currentUserId();
-  if (!userId) return { error: `You must be signed in to add a ${kind.noun}.` };
+  if (!userId) return { error: `You must be signed in to edit your ${kind.noun}s.` };
 
-  const parsed = z.object({ name: kind.schema }).safeParse(input);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? `Invalid ${kind.noun}.` };
-  const { name } = parsed.data;
+  const parsed = z
+    .object({
+      items: z.array(z.object({ id: z.string().max(64).optional(), name: kind.schema })).max(500),
+      removed: z.array(z.string().max(64)).max(500).default([]),
+    })
+    .safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? `Invalid ${kind.noun}s.` };
+  const { items, removed } = parsed.data;
 
-  const result = await writeAsUser(`create ${kind.noun}`, userId, async (tx) => {
-    if (await kind.findOther(tx, userId, name)) throw new UserError(duplicate(kind, name));
-    if ((await kind.count(tx, userId)) >= kind.cap) {
-      throw new UserError(`You can have at most ${kind.cap} ${kind.noun}s.`);
-    }
-    await kind.create(tx, userId, name);
+  const edited = new Map(items.filter((i) => i.id).map((i) => [i.id!, i.name]));
+  const created = items.filter((i) => !i.id).map((i) => i.name);
+  const removedSet = new Set(removed);
+  if (edited.size !== items.filter((i) => i.id).length || [...edited.keys()].some((id) => removedSet.has(id))) {
+    return { error: `Invalid ${kind.noun}s.` }; // the same row twice, or both edited and removed
+  }
+
+  const result = await writeAsUser(`save ${kind.noun}s`, userId, async (tx) => {
+    const current = await kind.list(tx, userId);
+    const byId = new Map(current.map((row) => [row.id, row]));
+    const notFound = `${kind.noun === "type" ? "Type" : "Tag"} not found.`;
+    for (const id of [...edited.keys(), ...removed]) if (!byId.has(id)) throw new UserError(notFound);
+
+    // The list as it will be: what's there, minus the removed, with the renames, plus the new.
+    const finalNames = [
+      ...current.filter((row) => !removedSet.has(row.id)).map((row) => edited.get(row.id) ?? row.name),
+      ...created,
+    ];
+    const repeat = firstRepeat(finalNames);
+    if (repeat !== -1) throw new UserError(duplicateNameError(kind.noun, finalNames[repeat]!));
+    if (finalNames.length > kind.cap) throw new UserError(`You can have at most ${kind.cap} ${kind.noun}s.`);
+
+    if (removed.length) await kind.remove(tx, userId, removed);
+
+    // Renames go through a placeholder first, because the database checks names are unique
+    // after each statement: moving "a" to "b" while "b" moves to "a" would otherwise clash midway.
+    const renames = [...edited].filter(([id, name]) => byId.get(id)!.name !== name);
+    for (const [id] of renames) await kind.rename(tx, userId, id, `~${id}`);
+    for (const [id, name] of renames) await kind.rename(tx, userId, id, name);
+
+    if (created.length) await kind.createMany(tx, userId, created);
+    return kind.list(tx, userId);
   });
-  return "error" in result ? result : undefined;
+  return "error" in result ? result : { items: result.value };
 }
 
-async function renameNamed(kind: NamedKind, id: string, input: unknown): Promise<Result> {
-  const userId = await currentUserId();
-  if (!userId) return { error: `You must be signed in to edit a ${kind.noun}.` };
-
-  const parsed = z.object({ name: kind.schema }).safeParse(input);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? `Invalid ${kind.noun}.` };
-  const { name } = parsed.data;
-
-  const result = await writeAsUser(`rename ${kind.noun}`, userId, async (tx) => {
-    // Another one with this name is a clash; this one under a different case ("work" -> "Work") is not.
-    if (await kind.findOther(tx, userId, name, id)) throw new UserError(duplicate(kind, name));
-    if ((await kind.rename(tx, userId, id, name)) === 0) {
-      throw new UserError(`${kind.noun === "type" ? "Type" : "Tag"} not found.`);
-    }
-  });
-  return "error" in result ? result : undefined;
-}
-
-/** Add a type of your own, without needing a task to put it on. */
-export const createTaskType = async (input: unknown): Promise<Result> => createNamed(TYPE_KIND, input);
-/** Change a type's name; every task that has it shows the new name. */
-export const renameTaskType = async (id: string, input: unknown): Promise<Result> =>
-  renameNamed(TYPE_KIND, id, input);
-/** Add a tag of your own, without needing a task to put it on. */
-export const createTaskTag = async (input: unknown): Promise<Result> => createNamed(TAG_KIND, input);
-/** Change a tag's name; every task that has it shows the new name. */
-export const renameTaskTag = async (id: string, input: unknown): Promise<Result> =>
-  renameNamed(TAG_KIND, id, input);
-
-/** Delete a type; tasks that used it keep existing, just uncategorised. */
-export async function deleteTaskType(id: string): Promise<Result> {
-  const userId = await currentUserId();
-  if (!userId) return { error: "You must be signed in." };
-  const { count } = await prisma.taskType.deleteMany({ where: { id, userId } });
-  return count === 0 ? { error: "Type not found." } : undefined;
-}
-
-/** Delete a tag; it's removed from every task that had it. */
-export async function deleteTaskTag(id: string): Promise<Result> {
-  const userId = await currentUserId();
-  if (!userId) return { error: "You must be signed in." };
-  const { count } = await prisma.taskTag.deleteMany({ where: { id, userId } });
-  return count === 0 ? { error: "Tag not found." } : undefined;
-}
+/** Save the user's list of types (see saveNamed). Deleting a type leaves its tasks, uncategorised. */
+export const saveTaskTypes = async (input: unknown): Promise<SaveNamedResult> => saveNamed(TYPE_KIND, input);
+/** Save the user's list of tags (see saveNamed). Deleting a tag removes it from every task that had it. */
+export const saveTaskTags = async (input: unknown): Promise<SaveNamedResult> => saveNamed(TAG_KIND, input);
